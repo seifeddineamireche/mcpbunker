@@ -1,0 +1,387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/seifeddineamireche/mcpbunker/main/schema.json",
+  "title": "MCPBunker Configuration",
+  "description": "Configuration schema for MCPBunker (mcpbunker.config.json, .mcpbunkerrc.json, or .mcpbunker.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "not": {
+    "required": ["servers", "mcpServers"]
+  },
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI for editor validation and autocompletion."
+    },
+    "servers": {
+      "description": "Upstream stdio MCP servers to proxy (either an array with explicit names or a name-keyed object map).",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/upstreamServerArrayItem"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/upstreamServerMapItem"
+          }
+        }
+      ]
+    },
+    "mcpServers": {
+      "description": "Alternative key compatible with Claude Code / Cursor mcpServers maps.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/upstreamServerMapItem"
+      }
+    },
+    "presets": {
+      "type": "array",
+      "description": "Built-in security preset names applied globally across proxied servers.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "strict",
+          "readonly",
+          "postgres",
+          "filesystem",
+          "github",
+          "stripe",
+          "fetch",
+          "shell"
+        ]
+      },
+      "default": []
+    },
+    "policy": {
+      "type": "object",
+      "description": "Firewall policy rules enforced on tool discovery and every tools/call invocation.",
+      "additionalProperties": false,
+      "properties": {
+        "readOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "Block mutating/destructive tools based on tool annotations and mutating verb heuristics."
+        },
+        "allowTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Optional allowlist of glob patterns (tool or server:tool). When non-empty, only matching tools are permitted."
+        },
+        "denyTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Denylist of glob patterns (tool or server:tool). Evaluated before allowTools."
+        },
+        "blockDestructiveSql": {
+          "type": "boolean",
+          "default": true,
+          "description": "Block destructive SQL payloads using a single-pass SQL lexer and deterministic pattern engine (DROP, TRUNCATE, DELETE FROM, ALTER, GRANT/REVOKE, EXEC/EXECUTE, COPY TO/FROM PROGRAM, INTO OUTFILE/DUMPFILE, and stacked SQL statements)."
+        },
+        "blockDangerousShell": {
+          "type": "boolean",
+          "default": true,
+          "description": "Block dangerous shell payloads (rm -rf, curl/wget piped to sh or interpreters, PowerShell iwr|iex and -EncodedCommand, mkfs, dd if=, chmod 777, fork bombs, nc -e, /dev/tcp, sensitive command substitutions, and raw block device overwrites)."
+        },
+        "allowedPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "When non-empty, restricts file path arguments to within these directory roots."
+        },
+        "deniedPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [
+            "/etc",
+            "/root",
+            "~/.ssh",
+            "~/.aws",
+            "~/.gnupg",
+            "~/.kube",
+            "**/.env",
+            "**/.env.*",
+            "**/id_rsa",
+            "**/id_ed25519"
+          ],
+          "description": "Sensitive paths and glob patterns always blocked in path-like arguments."
+        },
+        "allowedHosts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "When non-empty, restricts URL hostnames in arguments to this allowlist (supports wildcard subdomains like *.example.com)."
+        },
+        "blockPrivateIps": {
+          "type": "boolean",
+          "default": true,
+          "description": "Block SSRF targeting RFC1918 private IPs, loopback, link-local, and cloud metadata endpoints (169.254.169.254, metadata.google.internal)."
+        },
+        "argDenyRules": {
+          "type": "array",
+          "default": [],
+          "description": "Custom regex deny rules scoped by tool glob pattern and optional argument path.",
+          "items": {
+            "type": "object",
+            "required": ["toolPattern", "denyPattern", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "toolPattern": {
+                "type": "string",
+                "description": "Glob pattern matching tool name or server:tool."
+              },
+              "argPath": {
+                "type": "string",
+                "description": "Optional glob pattern matched against the full dot-separated argument path (e.g. 'options.branch', '*path*') or the leaf property name. Omit to inspect all string arguments."
+              },
+              "denyPattern": {
+                "type": "string",
+                "description": "Regular expression pattern (case-insensitive) that triggers a block when matched."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Human-readable explanation returned to the LLM and recorded in the audit log."
+              }
+            }
+          }
+        },
+        "maxCallsPerMinute": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120,
+          "description": "Sliding-window tool call rate limit per minute, enforced per server:tool and with an aggregate global cap."
+        },
+        "pinToolHashes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pin SHA-256 digests of upstream tool definitions to detect rug-pull mutations cross-session (when hashPinFile is configured) and mid-session (on upstream tools/list_changed refreshes)."
+        },
+        "blockPromptInjectionInDescriptions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inspect upstream tool descriptions for hidden prompt-injection / tool-poisoning instructions."
+        }
+      }
+    },
+    "vault": {
+      "type": "object",
+      "description": "Canary Secret Vault: keeps real credentials out of the LLM context, injects real values only into authorized upstream servers, and scrubs leaked values from responses.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "canaryPrefix": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{3,24}$",
+          "default": "bkr_canary_",
+          "description": "Prefix for generated canary placeholder tokens."
+        },
+        "scrubResponses": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scrub real secret values (and common credential patterns) from upstream tool responses before returning them to the model."
+        },
+        "blockCanaryExfiltration": {
+          "type": "boolean",
+          "default": true,
+          "description": "Block tool calls containing any canary token or raw configured vault secret in argument values or keys across any upstream server."
+        },
+        "secrets": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": ["name", "envVar"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Logical secret name (e.g. 'STRIPE_API_KEY')."
+              },
+              "envVar": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Host environment variable holding the real secret value."
+              },
+              "allowedServers": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional allowlist of upstream server names authorized to receive the real secret."
+              }
+            }
+          }
+        }
+      }
+    },
+    "lazy": {
+      "type": "object",
+      "description": "Lazy-schema meta-router settings to compress large upstream tool catalogs into compact meta-tools.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "thresholdTools": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 6,
+          "description": "Engage lazy meta-tools once total upstream tools reach or exceed this threshold."
+        },
+        "maxDescriptionChars": {
+          "type": "integer",
+          "minimum": 40,
+          "default": 180,
+          "description": "Maximum description characters per tool summary returned during discovery."
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "description": "Optional local loopback-only trace dashboard.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 4318
+        },
+        "host": {
+          "type": "string",
+          "enum": ["127.0.0.1", "localhost", "::1"],
+          "default": "127.0.0.1",
+          "description": "Strictly restricted to loopback interfaces."
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "description": "Structured NDJSON audit trail and in-memory event ring buffer settings.",
+      "additionalProperties": false,
+      "properties": {
+        "logFile": {
+          "type": "string",
+          "description": "Optional file path where NDJSON audit events are appended."
+        },
+        "maxMemoryEvents": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 500
+        }
+      }
+    },
+    "hashPinFile": {
+      "type": "string",
+      "description": "Optional path to persist SHA-256 tool schema pins across restarts."
+    },
+    "requestTimeoutMs": {
+      "type": "integer",
+      "minimum": 1000,
+      "default": 30000,
+      "description": "Upstream JSON-RPC request timeout in milliseconds."
+    }
+  },
+  "$defs": {
+    "upstreamServerMapItem": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "stdio",
+          "description": "Optional MCP transport type (MCPBunker proxies local stdio servers)."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Executable to spawn for the upstream stdio MCP server."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "presets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "readonly",
+              "postgres",
+              "filesystem",
+              "github",
+              "stripe",
+              "fetch",
+              "shell"
+            ]
+          }
+        }
+      }
+    },
+    "upstreamServerArrayItem": {
+      "type": "object",
+      "required": ["name", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Logical upstream server identifier."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "presets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "readonly",
+              "postgres",
+              "filesystem",
+              "github",
+              "stripe",
+              "fetch",
+              "shell"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

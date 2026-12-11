@@ -1,0 +1,65 @@
+{
+  "name": "mcpbunker",
+  "version": "0.1.0",
+  "description": "Zero-dependency local MCP firewall, 80-90% lazy-schema token pruner, canary secret vault, and live trace UI for Claude Code, Cursor, Claude Desktop, and VS Code.",
+  "author": "Seif Eddine Amireche (https://github.com/seifeddineamireche)",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "firewall",
+    "proxy",
+    "gateway",
+    "security",
+    "canary-tokens",
+    "claude-code",
+    "cursor",
+    "token-optimization",
+    "ai-agents",
+    "devtools"
+  ],
+  "homepage": "https://github.com/seifeddineamireche/mcpbunker#readme",
+  "bugs": {
+    "url": "https://github.com/seifeddineamireche/mcpbunker/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/seifeddineamireche/mcpbunker.git"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mcpbunker": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./schema.json": "./schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "LICENSE",
+    "README.md",
+    "schema.json"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('dist-tests',{recursive:true,force:true});\"",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/chmod-cli.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "npm run build && node -e \"require('fs').rmSync('dist-tests',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.8.2"
+  }
+}

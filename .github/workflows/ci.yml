@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run build and tests
+        run: npm test
+
+  package-check:
+    name: Package & Security Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Assert zero runtime dependencies
+        run: node -e "const pkg = require('./package.json'); const deps = Object.keys(pkg.dependencies || {}); if (deps.length > 0) { console.error('Unexpected runtime dependencies:', deps); process.exit(1); } console.log('Zero runtime dependencies verified.');"
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=moderate
+
+      - name: Build package
+        run: npm run build
+
+      - name: Verify LF shebang and packed tarball smoke install
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e "const fs = require('fs'); const first = fs.readFileSync('dist/cli.js', 'utf8').split('\n')[0]; if (first !== '#!/usr/bin/env node') { console.error('Invalid or CRLF shebang in dist/cli.js:', JSON.stringify(first)); process.exit(1); } console.log('LF shebang verified.');"
+          EXPECTED_VERSION="$(node -p "require('./package.json').version")"
+          TARBALL="$(npm pack --silent | tail -n 1)"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          mv "$TARBALL" "$TMP_DIR/"
+          (
+            cd "$TMP_DIR"
+            npm init -y >/dev/null
+            npm install --no-audit --no-fund "./$TARBALL"
+            ACTUAL_VERSION="$(./node_modules/.bin/mcpbunker --version)"
+            if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+              echo "Version mismatch: expected $EXPECTED_VERSION, got $ACTUAL_VERSION" >&2
+              exit 1
+            fi
+            ./node_modules/.bin/mcpbunker presets
+          )
