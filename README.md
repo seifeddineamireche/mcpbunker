@@ -31,23 +31,33 @@ When upstream servers expose `>= 6` tools (configurable via `lazy.thresholdTools
 
 ## 30-Second Quickstart
 
-### 1. Wrap your existing MCP client config in one command
+### 1. Install
+
+```bash
+npm install -g --allow-remote=root https://github.com/seifeddineamireche/mcpbunker/releases/download/v0.1.0/mcpbunker-0.1.0.tgz
+```
+
+This installs the `mcpbunker` command from the [GitHub release](https://github.com/seifeddineamireche/mcpbunker/releases). MCPBunker is not on the npm registry, so `npx mcpbunker` does not work. npm 12 installs from a URL only with `--allow-remote`.
+
+### 2. Wrap your existing MCP client config in one command
 
 MCPBunker auto-discovers and wraps **Claude Code**, **Claude Desktop**, **Cursor**, and **VS Code** configs safely (creating a `.mcpbunker.bak` backup, preserving unrelated keys, `env`, `envFile`, `inputs`, and `"type": "stdio"`, and skipping remote HTTP/SSE servers):
 
 ```bash
 # Preview changes without writing
-npx mcpbunker wrap .mcp.json --preset filesystem --dry-run
+mcpbunker wrap .mcp.json --preset filesystem --dry-run
 
 # Wrap a specific client config (Claude Code, Cursor, VS Code, or Claude Desktop)
-npx mcpbunker wrap .mcp.json --preset filesystem
+mcpbunker wrap .mcp.json --preset filesystem
 
 # Or auto-discover all local client configs in the current repo & user home
-npx mcpbunker wrap --auto --readonly
+mcpbunker wrap --auto --readonly
 
 # Revert cleanly at any time
-npx mcpbunker unwrap .mcp.json
+mcpbunker unwrap .mcp.json
 ```
+
+The wrapped servers start through `npx` with the release file of the version that you installed, so a config that you share also works for people who did not install MCPBunker. Pass `--bin <path>` to start an installed copy instead.
 
 Supported client configuration files:
 
@@ -58,11 +68,11 @@ Supported client configuration files:
 | **Cursor** | `<cwd>/.cursor/mcp.json` | `~/.cursor/mcp.json` | `mcpServers` |
 | **VS Code** | `<cwd>/.vscode/mcp.json` | macOS `~/Library/Application Support/Code/User/mcp.json`<br>Windows `%APPDATA%\Code\User\mcp.json`<br>Linux `~/.config/Code/User/mcp.json` | `servers` |
 
-### 2. Wrap a single MCP server inline
+### 3. Wrap a single MCP server inline
 
 ```bash
 # Example: protect the official filesystem MCP server with live trace UI
-npx mcpbunker proxy \
+mcpbunker proxy \
   --name fs \
   --preset filesystem \
   --allow-path ./src \
@@ -70,18 +80,18 @@ npx mcpbunker proxy \
   -- npx -y @modelcontextprotocol/server-filesystem@2025.7.1 ./src
 
 # Example: protect a custom SQL MCP server with a server-scoped vault secret
-npx mcpbunker proxy \
+mcpbunker proxy \
   --name db \
   --preset postgres \
   --secret DB_URL=DATABASE_URL@db \
   -- node ./my-sql-mcp-server.js
 ```
 
-### 3. Aggregate multiple servers with `mcpbunker.config.json`
+### 4. Aggregate multiple servers with `mcpbunker.config.json`
 
 ```bash
-npx mcpbunker init
-npx mcpbunker proxy --config mcpbunker.config.json --ui
+mcpbunker init
+mcpbunker proxy --config mcpbunker.config.json --ui
 ```
 
 When `--ui` is enabled, MCPBunker prints the loopback trace URL to `stderr` (keeping `stdout` 100% pure JSON-RPC NDJSON):

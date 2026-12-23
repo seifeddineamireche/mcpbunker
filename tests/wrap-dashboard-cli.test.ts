@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { wrapConfigFile, unwrapConfigFile } from '../src/commands/wrap.js';
+import { BUNKER_NPX_SPEC, wrapConfigFile, unwrapConfigFile } from '../src/commands/wrap.js';
+import { VERSION } from '../src/version.js';
 import { DashboardServer } from '../src/dashboard/server.js';
 import type { BunkerRuntimeStats } from '../src/types.js';
 
@@ -81,6 +82,8 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
       assert.equal(afterWrap.servers.localPg.type, 'stdio');
       assert.equal(afterWrap.servers.localPg.envFile, '${workspaceFolder}/.env');
       assert.equal(afterWrap.servers.localPg.env['PGPASSWORD'], '${input:pgPass}');
+      assert.equal(afterWrap.servers.localPg.command, 'npx');
+      assert.deepEqual(afterWrap.servers.localPg.args.slice(0, 4), ['-y', '--allow-remote=root', BUNKER_NPX_SPEC, 'proxy']);
       assert.ok(afterWrap.servers.localPg.args.includes('--preset'));
       assert.ok(afterWrap.servers.localPg.args.includes('--readonly'));
       assert.equal(afterWrap.servers.remoteApi.url, 'https://mcp.example.com/sse');
@@ -100,6 +103,27 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('unwraps an entry that was wrapped with the package name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpbunker-unwrap-'));
+    try {
+      const path = join(dir, '.mcp.json');
+      const args = ['-y', 'mcpbunker@0.1.0', 'proxy', '--name=db', '--readonly', '--', 'node', './server.js'];
+      writeFileSync(path, JSON.stringify({ mcpServers: { db: { command: 'npx', args } } }), 'utf8');
+      assert.deepEqual(unwrapConfigFile(path).unwrapped, ['db']);
+      const after = JSON.parse(readFileSync(path, 'utf8')) as { mcpServers: { db: { command: string; args: string[] } } };
+      assert.deepEqual(after.mcpServers.db, { command: 'node', args: ['./server.js'] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('names the release file of this version in the README', () => {
+    assert.ok(BUNKER_NPX_SPEC.endsWith(`/v${VERSION}/mcpbunker-${VERSION}.tgz`));
+    const readme = readFileSync(resolve(process.cwd(), 'README.md'), 'utf8');
+    assert.ok(readme.includes(`npm install -g --allow-remote=root ${BUNKER_NPX_SPEC}\n`));
+    assert.doesNotMatch(readme, /^npx mcpbunker/m);
   });
 
   it('serves local dashboard with security headers and blocks DNS rebinding Host headers', async () => {

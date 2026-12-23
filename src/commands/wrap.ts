@@ -16,7 +16,10 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { BUILTIN_PRESETS } from '../security/presets.js';
 import { VERSION } from '../version.js';
 
-export const BUNKER_NPX_SPEC = `mcpbunker@${VERSION}`;
+/** The file of this exact version in the GitHub releases. MCPBunker is not on the npm registry. */
+export const BUNKER_NPX_SPEC = `https://github.com/seifeddineamireche/mcpbunker/releases/download/v${VERSION}/mcpbunker-${VERSION}.tgz`;
+// npm 12 installs from a URL only with this flag. Older versions of npm do not need it.
+const NPX_ARGS = ['-y', '--allow-remote=root', BUNKER_NPX_SPEC];
 
 export type ClientKind =
   | 'claude-code-project'
@@ -320,7 +323,7 @@ function buildWrappedCommandAndArgs(
   const args: string[] =
     options.bunkerBin && options.bunkerBin.trim().length > 0
       ? ['proxy']
-      : ['-y', BUNKER_NPX_SPEC, 'proxy'];
+      : [...NPX_ARGS, 'proxy'];
 
   args.push(`--name=${serverName}`);
 
