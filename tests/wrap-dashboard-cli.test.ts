@@ -83,7 +83,7 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
       assert.equal(afterWrap.servers.localPg.envFile, '${workspaceFolder}/.env');
       assert.equal(afterWrap.servers.localPg.env['PGPASSWORD'], '${input:pgPass}');
       assert.equal(afterWrap.servers.localPg.command, 'npx');
-      assert.deepEqual(afterWrap.servers.localPg.args.slice(0, 4), ['-y', '--allow-remote=root', BUNKER_NPX_SPEC, 'proxy']);
+      assert.deepEqual(afterWrap.servers.localPg.args.slice(0, 3), ['-y', BUNKER_NPX_SPEC, 'proxy']);
       assert.ok(afterWrap.servers.localPg.args.includes('--preset'));
       assert.ok(afterWrap.servers.localPg.args.includes('--readonly'));
       assert.equal(afterWrap.servers.remoteApi.url, 'https://mcp.example.com/sse');
@@ -105,11 +105,11 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
     }
   });
 
-  it('unwraps an entry that was wrapped with the package name', () => {
+  it('unwraps an entry that was wrapped with the release file of 0.1.0', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpbunker-unwrap-'));
     try {
       const path = join(dir, '.mcp.json');
-      const args = ['-y', 'mcpbunker@0.1.0', 'proxy', '--name=db', '--readonly', '--', 'node', './server.js'];
+      const args = ['-y', '--allow-remote=root', 'https://github.com/seifeddineamireche/mcpbunker/releases/download/v0.1.0/mcpbunker-0.1.0.tgz', 'proxy', '--name=db', '--readonly', '--', 'node', './server.js'];
       writeFileSync(path, JSON.stringify({ mcpServers: { db: { command: 'npx', args } } }), 'utf8');
       assert.deepEqual(unwrapConfigFile(path).unwrapped, ['db']);
       const after = JSON.parse(readFileSync(path, 'utf8')) as { mcpServers: { db: { command: string; args: string[] } } };
@@ -119,11 +119,11 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
     }
   });
 
-  it('names the release file of this version in the README', () => {
-    assert.ok(BUNKER_NPX_SPEC.endsWith(`/v${VERSION}/mcpbunker-${VERSION}.tgz`));
+  it('pins this version in wrapped configs, and the README installs from npm', () => {
+    assert.equal(BUNKER_NPX_SPEC, `mcpbunker@${VERSION}`);
     const readme = readFileSync(resolve(process.cwd(), 'README.md'), 'utf8');
-    assert.ok(readme.includes(`npm install -g --allow-remote=root ${BUNKER_NPX_SPEC}\n`));
-    assert.doesNotMatch(readme, /^npx mcpbunker/m);
+    assert.ok(readme.includes('npm install -g mcpbunker\n'));
+    assert.doesNotMatch(readme, /allow-remote|not on the npm registry/);
   });
 
   it('serves local dashboard with security headers and blocks DNS rebinding Host headers', async () => {
@@ -182,7 +182,7 @@ describe('wrap/unwrap, DashboardServer, and CLI', () => {
   it('runs built CLI commands cleanly (--version, presets, init)', () => {
     const cliPath = resolve(process.cwd(), 'dist', 'cli.js');
     const ver = execFileSync(process.execPath, [cliPath, '--version'], { encoding: 'utf8' }).trim();
-    assert.equal(ver, '0.1.0');
+    assert.equal(ver, VERSION);
 
     const presetsOut = execFileSync(process.execPath, [cliPath, 'presets'], { encoding: 'utf8' });
     assert.ok(presetsOut.includes('postgres'));

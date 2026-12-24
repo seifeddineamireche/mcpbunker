@@ -34,10 +34,10 @@ When upstream servers expose `>= 6` tools (configurable via `lazy.thresholdTools
 ### 1. Install
 
 ```bash
-npm install -g --allow-remote=root https://github.com/seifeddineamireche/mcpbunker/releases/download/v0.1.0/mcpbunker-0.1.0.tgz
+npm install -g mcpbunker
 ```
 
-This installs the `mcpbunker` command from the [GitHub release](https://github.com/seifeddineamireche/mcpbunker/releases). MCPBunker is not on the npm registry, so `npx mcpbunker` does not work. npm 12 installs from a URL only with `--allow-remote`.
+This installs the `mcpbunker` command from [npm](https://www.npmjs.com/package/mcpbunker). It needs Node.js 20 or later.
 
 ### 2. Wrap your existing MCP client config in one command
 
@@ -57,7 +57,7 @@ mcpbunker wrap --auto --readonly
 mcpbunker unwrap .mcp.json
 ```
 
-The wrapped servers start through `npx` with the release file of the version that you installed, so a config that you share also works for people who did not install MCPBunker. Pass `--bin <path>` to start an installed copy instead.
+The wrapped servers start through `npx` with the exact version that you installed (`mcpbunker@<version>`), so a config that you share also works for people who did not install MCPBunker. Pass `--bin <path>` to start an installed copy instead.
 
 Supported client configuration files:
 
