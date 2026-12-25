@@ -87,6 +87,11 @@ export interface PolicyConfig {
   blockPrivateIps: boolean;
   argDenyRules: ArgRegexRule[];
   maxCallsPerMinute: number;
+  /**
+   * Also search prose and file text (`content`, `body`, `title`, ...) for SQL, shell commands, paths and
+   * addresses. Off by default: such text is stored, not run, and ordinary files are full of matches.
+   */
+  inspectTextContent?: boolean;
   pinToolHashes: boolean;
   blockPromptInjectionInDescriptions: boolean;
 }
@@ -137,6 +142,8 @@ export interface BunkerConfig {
   audit: AuditConfig;
   hashPinFile?: string;
   requestTimeoutMs: number;
+  /** Time limit of one tool call. Without it: `requestTimeoutMs` if the config sets it, else 5 minutes. */
+  toolCallTimeoutMs?: number;
 }
 
 export type PolicyAction = 'allow' | 'deny' | 'redact';

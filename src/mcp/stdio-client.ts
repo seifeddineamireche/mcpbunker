@@ -665,18 +665,38 @@ export class UpstreamStdioClient {
   public async callTool(
     name: string,
     args: Record<string, unknown>,
+    options: { timeoutMs?: number; onRequestId?: (id: JsonRpcId) => void } = {},
   ): Promise<McpCallToolResult> {
-    const response = await this.request<unknown>('tools/call', {
-      name,
-      arguments: args,
-    });
+    const response = await this.request<unknown>(
+      'tools/call',
+      {
+        name,
+        arguments: args,
+      },
+      options.timeoutMs,
+      options.onRequestId,
+    );
     return normalizeCallToolResult(response);
+  }
+
+  /** Tells the upstream server to stop working on a request, and stops waiting for its answer. */
+  public cancelRequest(id: JsonRpcId, reason?: string): void {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.pending.delete(id);
+    this.notify('notifications/cancelled', {
+      requestId: id,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+    entry.reject(new Error(`Request "${entry.method}" to upstream "${this.name}" was cancelled`));
   }
 
   public async request<T = Record<string, unknown>>(
     method: string,
     params?: Record<string, unknown>,
     timeoutMs?: number,
+    onRequestId?: (id: JsonRpcId) => void,
   ): Promise<T> {
     if (!this.isConnected() || !this.child?.stdin) {
       throw new Error(`Upstream "${this.name}" is not connected`);
@@ -693,6 +713,10 @@ export class UpstreamStdioClient {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        // The protocol does not allow cancelling `initialize`.
+        if (method !== 'initialize') {
+          this.notify('notifications/cancelled', { requestId: id, reason: 'Request timed out' });
+        }
         reject(
           new Error(
             `Request "${method}" to upstream "${this.name}" timed out after ${effectiveTimeout}ms`,
@@ -706,6 +730,7 @@ export class UpstreamStdioClient {
         reject,
         timer,
       });
+      onRequestId?.(id);
 
       const payload = serializeMessage(req);
       try {

@@ -120,6 +120,24 @@ function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * The Base64 text of `value` when it stands inside a longer encoded text. Base64 works in groups of 3
+ * bytes, so there are 3 forms; the characters that also depend on the neighbours are left out.
+ */
+function embeddedBase64Forms(value: string): string[] {
+  const bytes = Buffer.from(value, 'utf8');
+  if (bytes.length < MIN_ENCODED_REAL_SECRET_LEN) return [];
+  const forms: string[] = [];
+  for (let offset = 0; offset < 3; offset++) {
+    const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64');
+    const start = Math.ceil((offset * 8) / 6);
+    const end = Math.floor(((offset + bytes.length) * 8) / 6);
+    const core = encoded.slice(start, end);
+    forms.push(core, core.replace(/\+/g, '-').replace(/\//g, '_'));
+  }
+  return forms;
+}
+
 function computeEncodedVariants(value: string, includeLowercase: boolean): string[] {
   const variants = new Set<string>();
   const buf = Buffer.from(value, 'utf8');
@@ -140,6 +158,9 @@ function computeEncodedVariants(value: string, includeLowercase: boolean): strin
   variants.add(b64url);
   variants.add(hexLower);
   variants.add(hexUpper);
+  for (const form of embeddedBase64Forms(value)) {
+    variants.add(form);
+  }
 
   return Array.from(variants).sort((a, b) => b.length - a.length);
 }

@@ -309,19 +309,33 @@ function isRemoteServerEntry(entry: Record<string, unknown>): boolean {
   return false;
 }
 
+/** Client configs may hold numbers and booleans in `args`; they are kept, as the text they stand for. */
+function readArgs(rawArgs: unknown): string[] {
+  if (!Array.isArray(rawArgs)) return [];
+  return rawArgs
+    .filter((a) => typeof a === 'string' || typeof a === 'number' || typeof a === 'boolean')
+    .map((a) => String(a));
+}
+
 function buildWrappedCommandAndArgs(
   serverName: string,
   origCommand: string,
   origArgs: string[],
   options: WrapOptions,
 ): { command: string; args: string[] } {
-  const command = options.bunkerBin && options.bunkerBin.trim().length > 0
-    ? options.bunkerBin.trim()
-    : 'npx';
+  const usesBin = options.bunkerBin !== undefined && options.bunkerBin.trim().length > 0;
+  // A Windows config that starts its server through `cmd /c` does so because its client cannot start
+  // `npx` directly, so the wrapped command has to go through `cmd /c` as well.
+  const throughCmd =
+    !usesBin &&
+    /^cmd(?:\.exe)?$/i.test(origCommand.split(/[\\/]/).pop() ?? '') &&
+    /^\/c$/i.test(origArgs[0] ?? '');
+  const command = usesBin ? options.bunkerBin!.trim() : throughCmd ? origCommand : 'npx';
 
-  const args: string[] =
-    options.bunkerBin && options.bunkerBin.trim().length > 0
-      ? ['proxy']
+  const args: string[] = usesBin
+    ? ['proxy']
+    : throughCmd
+      ? ['/c', 'npx', ...NPX_ARGS, 'proxy']
       : [...NPX_ARGS, 'proxy'];
 
   args.push(`--name=${serverName}`);
@@ -643,9 +657,7 @@ export function wrapConfigFile(configPath: string, options: WrapOptions = {}): W
         continue;
       }
 
-      const rawArgs = Array.isArray(rawEntry['args'])
-        ? rawEntry['args'].filter((a): a is string => typeof a === 'string')
-        : [];
+      const rawArgs = readArgs(rawEntry['args']);
 
       if (findWrappedSeparatorIndex(command, rawArgs) !== -1) {
         skippedAlreadyWrapped.push(displayName);
@@ -715,9 +727,7 @@ export function unwrapConfigFile(configPath: string, options: UnwrapOptions = {}
       const displayName = `${target.labelPrefix}${serverName}`;
 
       const command = rawEntry['command'];
-      const rawArgs = Array.isArray(rawEntry['args'])
-        ? rawEntry['args'].filter((a): a is string => typeof a === 'string')
-        : [];
+      const rawArgs = readArgs(rawEntry['args']);
 
       if (typeof command !== 'string') {
         skippedNotWrapped.push(displayName);

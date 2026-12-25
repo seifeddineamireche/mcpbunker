@@ -16,10 +16,16 @@ export const DEFAULT_POLICY: PolicyConfig = {
     '~/.aws',
     '~/.gnupg',
     '~/.kube',
+    '**/.ssh',
+    '**/.aws',
+    '**/.gnupg',
+    '**/.kube',
     '**/.env',
     '**/.env.*',
     '**/id_rsa',
     '**/id_ed25519',
+    '**/id_ecdsa',
+    '**/id_dsa',
     '/proc/self/environ',
     '/proc/*/environ',
   ],
@@ -27,6 +33,7 @@ export const DEFAULT_POLICY: PolicyConfig = {
   blockPrivateIps: true,
   argDenyRules: [],
   maxCallsPerMinute: 120,
+  inspectTextContent: false,
   pinToolHashes: true,
   blockPromptInjectionInDescriptions: true,
 };
@@ -80,6 +87,176 @@ export function cloneDefaultConfig(): BunkerConfig {
     audit: { ...DEFAULT_BUNKER_CONFIG.audit },
     requestTimeoutMs: DEFAULT_BUNKER_CONFIG.requestTimeoutMs,
   };
+}
+
+/** The shape of one config value. It says the same as schema.json, which editors use. */
+type Shape =
+  | 'string'
+  | 'boolean'
+  | 'strings'
+  | { int: readonly [min: number, max?: number] }
+  | { oneOf: readonly string[] }
+  | { list: Shape }
+  | { map: Shape }
+  | { keys: Readonly<Record<string, Shape>>; required?: readonly string[] };
+
+const SERVER_KEYS: Readonly<Record<string, Shape>> = {
+  type: { oneOf: ['stdio'] },
+  command: 'string',
+  args: 'strings',
+  env: { map: 'string' },
+  cwd: 'string',
+  presets: 'strings',
+};
+const SERVER_MAP: Shape = { map: { keys: SERVER_KEYS, required: ['command'] } };
+const SERVER_LIST: Shape = {
+  list: { keys: { name: 'string', ...SERVER_KEYS }, required: ['name', 'command'] },
+};
+
+export const CONFIG_KEYS: Readonly<Record<string, Shape>> = {
+  $schema: 'string',
+  servers: SERVER_MAP,
+  mcpServers: SERVER_MAP,
+  presets: 'strings',
+  policy: {
+    keys: {
+      readOnly: 'boolean',
+      allowTools: 'strings',
+      denyTools: 'strings',
+      blockDestructiveSql: 'boolean',
+      blockDangerousShell: 'boolean',
+      allowedPaths: 'strings',
+      deniedPaths: 'strings',
+      allowedHosts: 'strings',
+      blockPrivateIps: 'boolean',
+      argDenyRules: {
+        list: {
+          keys: { toolPattern: 'string', argPath: 'string', denyPattern: 'string', reason: 'string' },
+          required: ['toolPattern', 'denyPattern', 'reason'],
+        },
+      },
+      maxCallsPerMinute: { int: [1] },
+      inspectTextContent: 'boolean',
+      pinToolHashes: 'boolean',
+      blockPromptInjectionInDescriptions: 'boolean',
+    },
+  },
+  vault: {
+    keys: {
+      enabled: 'boolean',
+      canaryPrefix: 'string',
+      scrubResponses: 'boolean',
+      blockCanaryExfiltration: 'boolean',
+      secrets: {
+        list: {
+          keys: { name: 'string', envVar: 'string', allowedServers: 'strings' },
+          required: ['name', 'envVar'],
+        },
+      },
+    },
+  },
+  lazy: {
+    keys: { enabled: 'boolean', thresholdTools: { int: [0] }, maxDescriptionChars: { int: [40] } },
+  },
+  dashboard: {
+    keys: {
+      enabled: 'boolean',
+      port: { int: [0, 65535] },
+      host: { oneOf: ['127.0.0.1', 'localhost', '::1'] },
+    },
+  },
+  audit: { keys: { logFile: 'string', maxMemoryEvents: { int: [10, 10_000] } } },
+  hashPinFile: 'string',
+  requestTimeoutMs: { int: [1000] },
+  toolCallTimeoutMs: { int: [1000] },
+};
+
+function sameLetters(a: string, b: string): boolean {
+  const plain = (s: string): string => s.toLowerCase().replace(/[^a-z]|s$/g, '');
+  return plain(a) === plain(b);
+}
+
+/** Collects what is wrong with a value, in words that name the exact place in the file. */
+function findShapeErrors(value: unknown, shape: Shape, path: string, errors: string[]): void {
+  if (shape === 'string' || shape === 'boolean') {
+    if (typeof value !== shape) errors.push(`"${path}" must be a ${shape}`);
+    return;
+  }
+  if (shape === 'strings') {
+    if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+      errors.push(`"${path}" must be a list of strings, such as ["a", "b"]`);
+    }
+    return;
+  }
+  if ('int' in shape) {
+    const [min, max] = shape.int;
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < min ||
+      (max !== undefined && value > max)
+    ) {
+      errors.push(`"${path}" must be a whole number ${max === undefined ? `of ${min} or more` : `from ${min} to ${max}`}`);
+    }
+    return;
+  }
+  if ('oneOf' in shape) {
+    if (typeof value !== 'string' || !shape.oneOf.includes(value)) {
+      errors.push(`"${path}" must be ${shape.oneOf.map((v) => `"${v}"`).join(' or ')}`);
+    }
+    return;
+  }
+  if ('list' in shape) {
+    if (!Array.isArray(value)) {
+      errors.push(`"${path}" must be a list`);
+      return;
+    }
+    value.forEach((item, i) => findShapeErrors(item, shape.list, `${path}[${i}]`, errors));
+    return;
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    errors.push(`"${path}" must be an object`);
+    return;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  const at = (key: string): string => (path.length > 0 ? `${path}.${key}` : key);
+  if ('map' in shape) {
+    for (const [key, item] of entries) findShapeErrors(item, shape.map, at(key), errors);
+    return;
+  }
+  const known = Object.keys(shape.keys);
+  for (const [key, item] of entries) {
+    if (!Object.prototype.hasOwnProperty.call(shape.keys, key)) {
+      const similar = known.find((k) => sameLetters(k, key));
+      errors.push(`unknown setting "${at(key)}"${similar ? ` (did you mean "${similar}"?)` : ''}`);
+      continue;
+    }
+    findShapeErrors(item, shape.keys[key]!, at(key), errors);
+  }
+  for (const key of shape.required ?? []) {
+    if (!(key in (value as Record<string, unknown>))) errors.push(`"${at(key)}" is missing`);
+  }
+}
+
+/**
+ * A firewall must not start with a rule that it did not understand: a misspelled `readOnly`, or an
+ * `allowedPaths` that is not a list, would otherwise leave the door open without a word.
+ */
+function assertValidConfig(root: Record<string, unknown>, file: string): void {
+  const errors: string[] = [];
+  const keys = Array.isArray(root['servers']) ? { ...CONFIG_KEYS, servers: SERVER_LIST } : CONFIG_KEYS;
+  findShapeErrors(root, { keys }, '', errors);
+  if (root['servers'] !== undefined && root['mcpServers'] !== undefined) {
+    errors.push('use "servers" or "mcpServers", not both');
+  }
+  const vault = root['vault'] as Record<string, unknown> | undefined;
+  const prefix = vault?.['canaryPrefix'];
+  if (typeof prefix === 'string' && !/^[A-Za-z0-9_-]{3,24}$/.test(prefix)) {
+    errors.push('"vault.canaryPrefix" must be 3 to 24 letters, digits, "_" or "-"');
+  }
+  if (errors.length > 0) {
+    throw new Error(`Invalid config in ${file}:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  }
 }
 
 const CONFIG_FILENAMES = ['mcpbunker.config.json', '.mcpbunkerrc.json', '.mcpbunker.json'];
@@ -159,7 +336,8 @@ export function loadBunkerConfig(cwd: string, explicitPath?: string): BunkerConf
 
   if (!targetPath) return cfg;
 
-  const rawText = readFileSync(targetPath, 'utf8');
+  // Some Windows editors put a byte order mark at the start of the file.
+  const rawText = readFileSync(targetPath, 'utf8').replace(/^\uFEFF/, '');
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -172,6 +350,7 @@ export function loadBunkerConfig(cwd: string, explicitPath?: string): BunkerConf
   }
 
   const obj = parsed as Record<string, unknown>;
+  assertValidConfig(obj, targetPath);
 
   if (obj['servers'] !== undefined) {
     cfg.servers = parseServerList(obj['servers']);
@@ -209,6 +388,7 @@ export function loadBunkerConfig(cwd: string, explicitPath?: string): BunkerConf
     ) {
       cfg.policy.maxCallsPerMinute = Math.floor(p['maxCallsPerMinute']);
     }
+    if (typeof p['inspectTextContent'] === 'boolean') cfg.policy.inspectTextContent = p['inspectTextContent'];
     if (typeof p['pinToolHashes'] === 'boolean') cfg.policy.pinToolHashes = p['pinToolHashes'];
     if (typeof p['blockPromptInjectionInDescriptions'] === 'boolean') {
       cfg.policy.blockPromptInjectionInDescriptions = p['blockPromptInjectionInDescriptions'];
@@ -321,6 +501,9 @@ export function loadBunkerConfig(cwd: string, explicitPath?: string): BunkerConf
     obj['requestTimeoutMs'] >= 1000
   ) {
     cfg.requestTimeoutMs = Math.floor(obj['requestTimeoutMs']);
+  }
+  if (typeof obj['toolCallTimeoutMs'] === 'number') {
+    cfg.toolCallTimeoutMs = obj['toolCallTimeoutMs'];
   }
 
   return cfg;

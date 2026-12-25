@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { AuditLogger } from '../audit/logger.js';
+import { DEFAULT_BUNKER_CONFIG } from '../config.js';
 import { CanaryVault } from '../security/canary.js';
 import { PolicyEngine } from '../security/policy.js';
 import { applyPresets } from '../security/presets.js';
@@ -67,6 +68,15 @@ interface ServerRuntimeState {
   refreshQueued: boolean;
 }
 
+/** Tools that browse, build or generate often need more than the 30 seconds that a protocol request gets. */
+const DEFAULT_TOOL_CALL_TIMEOUT_MS = 300_000;
+
+interface ActiveCall {
+  cancelled: boolean;
+  cancelReason?: string;
+  upstream?: { client: UpstreamStdioClient; requestId: JsonRpcId };
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -131,6 +141,8 @@ export class McpBunkerProxy {
   private inputBufferedBytes = 0;
   private droppingOversizedInput = false;
   private readonly inFlightHandlers = new Set<Promise<void>>();
+  /** Running tool calls by the id that the client gave them; upstream servers know them by another id. */
+  private readonly activeCalls = new Map<JsonRpcId, ActiveCall>();
 
   private readonly onInputData = (chunk: Buffer | string): void => {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
@@ -490,15 +502,8 @@ export class McpBunkerProxy {
 
     // Notifications carry no id and expect no JSON-RPC response
     if (!hasId || method === 'notifications/initialized') {
-      if (method === 'notifications/cancelled') {
-        const notifParams = isPlainObject(msg['params'])
-          ? (this.scrubUnknownStrings(msg['params'], 0) as Record<string, unknown>)
-          : undefined;
-        for (const state of this.servers.values()) {
-          if (state.client.isConnected()) {
-            state.client.notify('notifications/cancelled', notifParams);
-          }
-        }
+      if (method === 'notifications/cancelled' && isPlainObject(msg['params'])) {
+        this.cancelActiveCall(msg['params']);
       }
       return null;
     }
@@ -531,8 +536,19 @@ export class McpBunkerProxy {
           return makeResultResponse(validId, {});
         case 'tools/list':
           return makeResultResponse(validId, { tools: this.lazyRouter.getExposedTools() });
-        case 'tools/call':
-          return await this.handleToolsCall(validId, params);
+        case 'tools/call': {
+          const call: ActiveCall = { cancelled: false };
+          this.activeCalls.set(validId, call);
+          try {
+            const response = await this.handleToolsCall(validId, params, call);
+            // The client no longer waits for a cancelled request, and must not get an answer to it.
+            return call.cancelled ? null : response;
+          } finally {
+            if (this.activeCalls.get(validId) === call) {
+              this.activeCalls.delete(validId);
+            }
+          }
+        }
         case 'resources/list':
           return await this.handleResourcesList(validId, params);
         case 'resources/read':
@@ -552,6 +568,26 @@ export class McpBunkerProxy {
       const message = this.redact(err instanceof Error ? err.message : String(err));
       return makeErrorResponse(validId, JSON_RPC_ERRORS.INTERNAL_ERROR, message);
     }
+  }
+
+  /** A `requestTimeoutMs` that somebody chose also limits tool calls, unless they have a limit of their own. */
+  private toolCallTimeoutMs(): number {
+    const { toolCallTimeoutMs, requestTimeoutMs } = this.config;
+    if (toolCallTimeoutMs !== undefined) return toolCallTimeoutMs;
+    return requestTimeoutMs === DEFAULT_BUNKER_CONFIG.requestTimeoutMs
+      ? DEFAULT_TOOL_CALL_TIMEOUT_MS
+      : requestTimeoutMs;
+  }
+
+  private cancelActiveCall(params: Record<string, unknown>): void {
+    const requestId = params['requestId'];
+    const call = isJsonRpcId(requestId) ? this.activeCalls.get(requestId) : undefined;
+    if (!call) return;
+    call.cancelled = true;
+    if (typeof params['reason'] === 'string') {
+      call.cancelReason = this.redact(params['reason']);
+    }
+    call.upstream?.client.cancelRequest(call.upstream.requestId, call.cancelReason);
   }
 
   private redact(text: string): string {
@@ -823,6 +859,7 @@ export class McpBunkerProxy {
   private async handleToolsCall(
     id: JsonRpcId,
     params: Record<string, unknown>,
+    call: ActiveCall,
   ): Promise<JsonRpcResponse> {
     const rawName = params['name'];
     if (typeof rawName !== 'string' || rawName.trim().length === 0) {
@@ -854,18 +891,20 @@ export class McpBunkerProxy {
         const forwardedResult = await this.executeToolCall(
           dispatch.forwardCall.toolName,
           dispatch.forwardCall.args,
+          call,
         );
         return makeResultResponse(id, forwardedResult);
       }
     }
 
-    const directResult = await this.executeToolCall(toolName, callArgs);
+    const directResult = await this.executeToolCall(toolName, callArgs, call);
     return makeResultResponse(id, directResult);
   }
 
   private async executeToolCall(
     requestedName: string,
     toolArgs: Record<string, unknown>,
+    call: ActiveCall,
   ): Promise<McpCallToolResult> {
     const tool = this.lazyRouter.resolveTool(requestedName);
     if (!tool) {
@@ -965,7 +1004,12 @@ export class McpBunkerProxy {
     // Security Step 4: Forward call to upstream stdio server
     let rawResult: McpCallToolResult;
     try {
-      rawResult = await runtimeState.client.callTool(tool.upstreamName, resolvedArgs);
+      rawResult = await runtimeState.client.callTool(tool.upstreamName, resolvedArgs, {
+        timeoutMs: this.toolCallTimeoutMs(),
+        onRequestId: (requestId) => {
+          call.upstream = { client: runtimeState.client, requestId };
+        },
+      });
     } catch (err) {
       const message = this.redact(err instanceof Error ? err.message : String(err));
       this.auditLogger.record({

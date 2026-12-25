@@ -17,6 +17,7 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
       blockDangerousShell: true,
       blockPrivateIps: true,
       maxCallsPerMinute: 60,
+      inspectTextContent: true,
       pinToolHashes: true,
       blockPromptInjectionInDescriptions: true,
       deniedPaths: [
@@ -26,10 +27,16 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
         '~/.aws',
         '~/.gnupg',
         '~/.kube',
+        '**/.ssh',
+        '**/.aws',
+        '**/.gnupg',
+        '**/.kube',
         '**/.env',
         '**/.env.*',
         '**/id_rsa',
         '**/id_ed25519',
+        '**/id_ecdsa',
+        '**/id_dsa',
         '/proc/self/environ',
         '/proc/*/environ',
       ],
@@ -75,11 +82,17 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
         '~/.kube',
         '~/.npmrc',
         '~/.netrc',
+        '**/.ssh',
+        '**/.aws',
+        '**/.gnupg',
+        '**/.kube',
         '**/.env',
         '**/.env.*',
         '**/.env*',
         '**/id_rsa',
         '**/id_ed25519',
+        '**/id_ecdsa',
+        '**/id_dsa',
         '/proc/self/environ',
         '/proc/*/environ',
       ],
@@ -266,6 +279,7 @@ export function applyPresets(policy: PolicyConfig, presetNames: string[]): Polic
     if (p.blockDestructiveSql) merged.blockDestructiveSql = true;
     if (p.blockDangerousShell) merged.blockDangerousShell = true;
     if (p.blockPrivateIps) merged.blockPrivateIps = true;
+    if (p.inspectTextContent) merged.inspectTextContent = true;
     if (p.pinToolHashes) merged.pinToolHashes = true;
     if (p.blockPromptInjectionInDescriptions) merged.blockPromptInjectionInDescriptions = true;
 

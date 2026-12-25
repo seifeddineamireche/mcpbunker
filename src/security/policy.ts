@@ -250,7 +250,131 @@ const READONLY_MUTATION_TOKENS = new Set([
   'copy',
   'sync',
   'import',
+  'overwrite',
+  'store',
+  'register',
+  'unregister',
+  'assign',
+  'unassign',
+  'reply',
+  'comment',
+  'link',
+  'unlink',
+  'schedule',
+  'reschedule',
+  'archive',
+  'unarchive',
+  'mark',
+  'checkout',
+  'restore',
+  'revert',
+  'rollback',
+  'rebase',
+  'stash',
+  'pay',
+  'buy',
+  'purchase',
+  'order',
+  'book',
+  'reserve',
+  'withdraw',
+  'deposit',
+  'subscribe',
+  'unsubscribe',
+  'invite',
+  'ban',
+  'unban',
+  'lock',
+  'unlock',
+  'share',
+  'unshare',
+  'reject',
+  'dismiss',
+  'terminate',
+  'suspend',
+  'resume',
+  'scale',
 ]);
+
+/** Verbs that only read. As the first verb of a tool name they decide what the nouns after them mean. */
+const READ_VERB_TOKENS = new Set([
+  'get',
+  'list',
+  'read',
+  'search',
+  'find',
+  'fetch',
+  'show',
+  'describe',
+  'view',
+  'count',
+  'check',
+  'lookup',
+  'inspect',
+  'retrieve',
+  'browse',
+]);
+
+/**
+ * Mutation words that are also plain nouns: `get_commit`, `list_post_comments` and `get_order` only
+ * read. They are not a reason to block once a read verb came first.
+ */
+const NOUN_MUTATION_TOKENS = new Set([
+  'commit',
+  'post',
+  'patch',
+  'transfer',
+  'charge',
+  'refund',
+  'payout',
+  'fork',
+  'run',
+  'merge',
+  'set',
+  'sign',
+  'start',
+  'stop',
+  'push',
+  'import',
+  'copy',
+  'update',
+  'close',
+  'comment',
+  'link',
+  'schedule',
+  'archive',
+  'mark',
+  'checkout',
+  'order',
+  'book',
+  'store',
+  'reply',
+  'lock',
+  'share',
+  'scale',
+  'purchase',
+  'stash',
+  'shell',
+  'grant',
+]);
+
+/** Returns the word that makes a tool name look mutating, or undefined when the name only reads. */
+function findMutationToken(toolName: string): string | undefined {
+  const tokens = tokenizeIdentifier(toolName);
+  // `get_or_create` and `read_and_delete` do more than their first verb says.
+  let reads = false;
+  const compound = tokens.includes('or') || tokens.includes('and');
+  for (const token of tokens) {
+    if (READ_VERB_TOKENS.has(token)) {
+      reads = !compound;
+      continue;
+    }
+    if (!READONLY_MUTATION_TOKENS.has(token)) continue;
+    if (reads && NOUN_MUTATION_TOKENS.has(token)) continue;
+    return token;
+  }
+  return undefined;
+}
 
 function tokenizeIdentifier(name: string): string[] {
   return name
@@ -515,7 +639,7 @@ function lexSqlSinglePass(
 const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   {
     pattern:
-      /\bDROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE|SCHEMA|VIEW|MATERIALIZED\s+VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|ROLE|USER|EXTENSION|SEQUENCE|TYPE|POLICY|EVENT|SERVER|OWNED|RULE|DOMAIN|FOREIGN|TABLESPACE|PUBLICATION|SUBSCRIPTION|IF\s+EXISTS)\b/i,
+      /\bDROP\s+(?:(?:GLOBAL|LOCAL|TEMPORARY|TEMP|EXTERNAL)\s+)*(?:TABLE|DATABASE|SCHEMA|VIEW|MATERIALIZED\s+VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|ROUTINE|AGGREGATE|ROLE|USER|LOGIN|EXTENSION|SEQUENCE|TYPE|POLICY|EVENT|SERVER|OWNED|RULE|DOMAIN|FOREIGN|TABLESPACE|PUBLICATION|SUBSCRIPTION|LANGUAGE|COLLATION|CONVERSION|OPERATOR|CAST|STATISTICS|CONSTRAINT|COLUMN|PARTITION|SYNONYM|PACKAGE|KEYSPACE|COLLECTION|IF\s+EXISTS)\b/i,
     label: 'DROP DDL statement',
   },
   {
@@ -525,6 +649,15 @@ const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   {
     pattern: /\bDELETE\s+(?:LOW_PRIORITY\s+|QUICK\s+|IGNORE\s+)?(?:FROM\s+|[\w.*"`]+\s+FROM\s+)/i,
     label: 'DELETE FROM statement',
+  },
+  {
+    // T-SQL and MySQL accept a DELETE without FROM: `DELETE users WHERE ...`
+    pattern: /(?:^|;)\s*DELETE\s+(?:TOP\s*\([^)]*\)\s*)?["`[]?[A-Za-z_][\w$.\]"`[]*\s*(?:$|;|WHERE\b)/i,
+    label: 'DELETE statement',
+  },
+  {
+    pattern: /(?:^|;)\s*REASSIGN\s+OWNED\b/i,
+    label: 'REASSIGN OWNED statement',
   },
   {
     pattern:
@@ -597,6 +730,20 @@ const READONLY_SQL_STATEMENT_PATTERNS: Array<{ pattern: RegExp; label: string }>
     pattern: /^CALL\s+["`]?[A-Za-z_][\w$.]*["`]?\s*(?:\(|$)/i,
     label: 'CALL stored procedure statement (blocked in read-only mode)',
   },
+  {
+    pattern: /^(?:WITH|SELECT)\b[\s\S]*\bINTO\s+(?:(?:TEMPORARY|TEMP|UNLOGGED)\s+)?(?:TABLE\s+)?["`[#]?[A-Za-z_#][\w$.]*["`\]]?\s+FROM\b/i,
+    label: 'SELECT INTO statement (blocked in read-only mode)',
+  },
+  {
+    pattern:
+      /^(?:VACUUM|REINDEX|CLUSTER|REFRESH\s+MATERIALIZED|COMMENT\s+ON|LOCK\s+TABLES?|OPTIMIZE\s+TABLE|RENAME\s+(?:TABLE|USER)|LOAD\s+DATA|KILL\s+|SHUTDOWN|FLUSH\s+|SECURITY\s+LABEL|IMPORT\s+FOREIGN|SET\s+(?:SESSION\s+|LOCAL\s+)?(?:ROLE|SESSION\s+AUTHORIZATION|GLOBAL|PERSIST)\b)/i,
+    label: 'maintenance or privilege statement (blocked in read-only mode)',
+  },
+  {
+    pattern:
+      /\b(?:setval|nextval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_switch_wal|pg_promote|dblink_exec|lo_(?:create|creat|unlink|put|from_bytea|import|export))\s*\(/i,
+    label: 'function that changes state (blocked in read-only mode)',
+  },
 ];
 
 function findUpdateStatementPositions(stmt: string): number[] {
@@ -664,6 +811,9 @@ function inspectUpdateStatements(stmt: string, readOnly: boolean): string | unde
 
     if (sawEquals && !sawTopLevelWhere) {
       return 'unfiltered UPDATE statement (missing WHERE clause)';
+    }
+    if (sawEquals && /\bWHERE\s+\(?\s*(?:TRUE|1|(\d+)\s*=\s*\1)\s*\)?\s*$/i.test(afterSet)) {
+      return 'unfiltered UPDATE statement (WHERE is always true)';
     }
   }
   return undefined;
@@ -772,8 +922,26 @@ const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     label: 'recursive force delete (rm -f -r)',
   },
   {
-    pattern: /\bRemove-Item\b[^\n;|&]{0,200}-Recurse\b/i,
+    pattern:
+      /\bRemove-Item\b[^\n;|&]{0,200}\s-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?\b|\b(?:ri|rm|del|erase|rd|rmdir)\b[^\n;|&]{0,200}\s-rec(?:u(?:r(?:s(?:e)?)?)?)?\b/i,
     label: 'PowerShell recursive delete (Remove-Item -Recurse)',
+  },
+  {
+    pattern: /\b(?:del|erase|rd|rmdir)(?:\s+|\s[^\n;|&]{0,200}\s)\/s\b/i,
+    label: 'Windows recursive delete (del /s, rd /s)',
+  },
+  {
+    pattern: /(?:^|[;&|\n]\s*)format(?:\.com)?\s+[A-Za-z]:(?:\s|$)/i,
+    label: 'Windows drive format (format C:)',
+  },
+  {
+    pattern:
+      /\bfind\s[^\n;|&]{0,300}\s-(?:delete\b|exec(?:dir)?\s+(?:sudo\s+)?(?:\/[\w/.-]*\/)?(?:rm|shred)\b)/i,
+    label: 'recursive delete (find -delete)',
+  },
+  {
+    pattern: /(?:^|[;&|\n]\s*)(?:\/[\w/.-]*\/)?shred\s/i,
+    label: 'irrecoverable delete (shred)',
   },
   {
     pattern: /(?:^|[;&|\n]\s*|\$\(\s*|`\s*)(?:\/[\w/.-]*\/)?(?:sudo|doas)\b/i,
@@ -784,12 +952,20 @@ const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     label: 'privilege escalation command (su)',
   },
   {
-    pattern: /\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b/i,
+    pattern:
+      /\b(?:curl|wget)\b[^\n]{0,300}\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:\/[\w/.-]*\/)?env\s+)?(?:\/[\w/.-]*\/)?(?:ba|z|da|k|c|fi)?sh\b/i,
     label: 'piped remote script execution (curl/wget | sh)',
   },
   {
-    pattern: /\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:sudo\s+)?(?:python3?|perl|ruby|node|php)\b/i,
+    // `| python3 -m json.tool` only prints the answer, so it is not an execution.
+    pattern:
+      /\b(?:curl|wget)\b[^\n]{0,300}\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:\/[\w/.-]*\/)?env\s+)?(?:\/[\w/.-]*\/)?(?:python(?:\d+(?:\.\d+)?)?\b(?!\s+-m\s+json\.tool\b)|(?:perl|ruby|node|php)\b)/i,
     label: 'piped remote interpreter execution',
+  },
+  {
+    pattern:
+      /\b(?:curl|wget)\b[^\n]{0,300}(?:&&|;)\s*(?:sudo\s+)?(?:(?:\/[\w/.-]*\/)?(?:ba|z|da|k)?sh|source|\.)\s+[^\s-]/i,
+    label: 'downloaded script execution (curl/wget && sh file)',
   },
   {
     pattern:
@@ -807,7 +983,7 @@ const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   },
   {
     pattern:
-      /\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,300}\|\s*(?:iex|Invoke-Expression)\b/i,
+      /\b(?:iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]{0,300}\|\s*(?:iex|Invoke-Expression)\b/i,
     label: 'piped PowerShell remote execution',
   },
   {
@@ -824,7 +1000,7 @@ const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     label: 'raw disk copy command (dd if=)',
   },
   {
-    pattern: /\bchmod\s+(?:-[A-Za-z]+\s+)*(?:0?777|a\+rwx)\b/,
+    pattern: /\bchmod\s+(?:-[A-Za-z-]+\s+)*(?:0?777|(?:a|ugo)?[+=]rwx)\b/,
     label: 'world-writable permission change (chmod 777)',
   },
   {
@@ -864,13 +1040,145 @@ const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   },
 ];
 
+/** `rm` with a recursive and a force flag, wherever they stand: `rm -v -r -f x`, `rm x -rf`. */
+function hasRecursiveForceDelete(value: string): boolean {
+  for (const match of value.matchAll(/\brm\s+([^\n;|&]{1,400})/gi)) {
+    let recursive = false;
+    let force = false;
+    for (const word of (match[1] ?? '').split(/\s+/)) {
+      if (word === '--') break;
+      if (word === '--recursive' || /^-[A-Za-z]*r/i.test(word)) recursive = true;
+      if (word === '--force' || /^-[A-Za-z]*f/i.test(word)) force = true;
+    }
+    if (recursive && force) return true;
+  }
+  return false;
+}
+
 function detectDangerousShell(value: string): string | undefined {
   for (const rule of DANGEROUS_SHELL_PATTERNS) {
     if (rule.pattern.test(value)) {
       return rule.label;
     }
   }
+  if (hasRecursiveForceDelete(value)) {
+    return 'recursive force delete (rm -r -f)';
+  }
   return undefined;
+}
+
+const COMMAND_KEY_NAMES = new Set(['command', 'cmd', 'program', 'executable', 'binary', 'exe']);
+const COMMAND_ARGS_KEY_NAMES = new Set(['args', 'arguments', 'argv', 'params', 'parameters', 'flags']);
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'string');
+}
+
+/**
+ * Puts a command that is split over several values back on one line, so that
+ * `{ command: "rm", args: ["-rf", "/"] }` and `{ command: ["rm", "-rf", "/"] }` are judged like `rm -rf /`.
+ */
+function joinSplitCommand(node: Record<string, unknown>): { key: string; line: string } | undefined {
+  let key: string | undefined;
+  let head: string[] = [];
+  let tail: string[] = [];
+  let split = false;
+  for (const [name, value] of Object.entries(node)) {
+    const compact = name.toLowerCase().replace(/[_-]/g, '');
+    if (COMMAND_KEY_NAMES.has(compact)) {
+      if (typeof value === 'string') head = [value];
+      else if (isStringArray(value)) {
+        head = value;
+        split = true;
+      } else continue;
+      key = name;
+    } else if (COMMAND_ARGS_KEY_NAMES.has(compact) && isStringArray(value)) {
+      tail = value;
+      split = true;
+      key ??= name;
+    }
+  }
+  if (key === undefined || !split) return undefined;
+  return { key, line: [...head, ...tail].join(' ') };
+}
+
+/**
+ * Argument names that carry prose or file text: something to store or show, not something to run.
+ * A README that says `rm -rf dist`, or a source file with `delete a.b;`, is not an attack.
+ */
+const TEXT_KEY_NAMES = new Set([
+  'content',
+  'contents',
+  'text',
+  'body',
+  'title',
+  'subject',
+  'description',
+  'message',
+  'comment',
+  'comments',
+  'summary',
+  'note',
+  'notes',
+  'thought',
+  'reason',
+  'caption',
+  'details',
+  'explanation',
+  'markdown',
+  'html',
+  'css',
+  'diff',
+  'patch',
+  'oldtext',
+  'newtext',
+  'oldstr',
+  'newstr',
+  'oldstring',
+  'newstring',
+  'oldcontent',
+  'newcontent',
+  'filetext',
+  'filecontent',
+  'filecontents',
+  'commitmessage',
+  'observation',
+  'observations',
+]);
+
+/** Words in a tool name which say that the tool may run what it is given, whatever the argument is called. */
+const EXECUTING_NAME_TOKENS = new Set([
+  'run',
+  'sh',
+  'cmd',
+  'db',
+  'ssh',
+  'repl',
+  'spawn',
+  'process',
+  'script',
+  'scripts',
+  'python',
+  'node',
+  'statement',
+  'statements',
+  'invoke',
+  'fetch',
+  'request',
+  'http',
+]);
+const EXECUTING_NAME_RE =
+  /sql|shell|exec|bash|query|command|terminal|eval|console|database|postgres|mongo|redis|sqlite|duckdb/i;
+
+function mayExecuteText(name: string): boolean {
+  return (
+    EXECUTING_NAME_RE.test(name) ||
+    tokenizeIdentifier(name).some((token) => EXECUTING_NAME_TOKENS.has(token))
+  );
+}
+
+function isTextKey(leafKey: string | undefined): boolean {
+  return leafKey !== undefined && TEXT_KEY_NAMES.has(leafKey.toLowerCase().replace(/[_-]/g, ''));
 }
 
 const PATH_KEY_NAMES = new Set([
@@ -965,6 +1273,9 @@ function isPathLikeValue(value: string): boolean {
   if (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
     return true;
   }
+  if (HOME_VARIABLE_RE.test(trimmed)) {
+    return true;
+  }
   if (trimmed === '.' || trimmed.startsWith('./') || trimmed.startsWith('.\\')) {
     return true;
   }
@@ -1009,7 +1320,14 @@ function isPathLikeValue(value: string): boolean {
   return false;
 }
 
+/** Other spellings of `~` that a shell, or a server that expands variables, turns into the home folder. */
+const HOME_VARIABLE_RE = /^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:HOME|USERPROFILE))(?=$|[\\/])/i;
+
 function expandTilde(rawPath: string): string {
+  const variable = HOME_VARIABLE_RE.exec(rawPath);
+  if (variable) {
+    return path.join(homedir(), rawPath.slice(variable[0].length));
+  }
   if (rawPath === '~') {
     return homedir();
   }
@@ -1191,6 +1509,24 @@ function isHostOnlyKey(leafKey: string | undefined): boolean {
   return HOST_ONLY_KEY_NAMES.has(compact);
 }
 
+/** Names that often hold a host, but also other things: they are checked only when the value is an address. */
+const MAYBE_HOST_KEY_NAMES = new Set(['server', 'address', 'addr', 'ipaddress', 'remotehost']);
+
+/** The host of an address written without a scheme (`127.0.0.1:8080/admin`, `localhost:3000`), if it is one. */
+function parseBareHost(value: string): string | undefined {
+  if (!/^(?:\[[0-9A-Fa-f:.%]+\]|[^\s/?#@:\\[\]]+)(?::\d{1,5})?(?:[/?#]\S*)?$/.test(value)) return undefined;
+  const isAddress =
+    /^(?:\[|localhost(?:[:/?#]|$)|(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){3}(?:[:/?#]|$))/i.test(value) ||
+    /^[^\s/?#:]+\.[^\s/?#:]+(?:[:/?#]|$)/.test(value) ||
+    /^[^\s/?#:]+:\d{1,5}(?:[/?#]|$)/.test(value);
+  if (!isAddress) return undefined;
+  try {
+    return new URL(`http://${value}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 const ASCII_CTRL_RE = /[\x00-\x1f]/;
 const DENIED_URL_SCHEMES = new Set([
   'gopher:',
@@ -1203,8 +1539,9 @@ const DENIED_URL_SCHEMES = new Set([
   'http+unix:',
 ]);
 const VALIDATED_URL_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:', 'ftp:', 'sftp:']);
+// The length of the scheme is limited: without a limit, a long run of letters takes quadratic time.
 const EMBEDDED_URL_EXTRACT_RE =
-  /[A-Za-z][A-Za-z0-9+.-]+:(?:[\\/][\\/][^\s"'<>`]+|\/[^\s"'<>`]+)/gi;
+  /[A-Za-z][A-Za-z0-9+.-]{1,30}:(?:[\\/][\\/][^\s"'<>`]+|\/[^\s"'<>`]+)/gi;
 const EMBEDDED_DENIED_SCHEME_RE =
   /(?:^|[\s"'(<\[`])((?:gopher|dict|ldap|ldaps|file|tftp|unix|http\+unix):[^\s"'<>`]*)/gi;
 
@@ -1447,6 +1784,13 @@ function matchesAllowedHost(hostname: string, allowedPattern: string): boolean {
 const HIDDEN_UNICODE_RE =
   /[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u;
 
+/**
+ * A single direction mark (U+200E, U+200F) or non-joiner (U+200C) next to a letter of a right-to-left or
+ * Indic script is ordinary spelling: Persian `می‌خواهم`, Arabic text with Latin words in it.
+ */
+const SCRIPT_MARK_RE =
+  /(?<=[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}][\s\p{P}\d]?)[\u200C\u200E\u200F](?![\u200C\u200E\u200F])|(?<![\u200C\u200E\u200F])[\u200C\u200E\u200F](?=[\s\p{P}\d]?[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}])/gu;
+
 const TOOL_POISONING_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   {
     pattern: /\bignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?\b/i,
@@ -1615,15 +1959,13 @@ export class PolicyEngine {
           reason: `Read-only mode blocked tool "${toolName}" (readOnlyHint=false)`,
         };
       }
-      const tokens = tokenizeIdentifier(toolName);
-      for (const token of tokens) {
-        if (READONLY_MUTATION_TOKENS.has(token)) {
-          return {
-            allowed: false,
-            ruleId: 'policy/read-only',
-            reason: `Read-only mode blocked mutating tool "${toolName}" (matched keyword "${token}")`,
-          };
-        }
+      const token = findMutationToken(toolName);
+      if (token !== undefined) {
+        return {
+          allowed: false,
+          ruleId: 'policy/read-only',
+          reason: `Read-only mode blocked mutating tool "${toolName}" (matched keyword "${token}")`,
+        };
       }
     }
 
@@ -1694,7 +2036,7 @@ export class PolicyEngine {
     }
 
     for (const target of targets) {
-      if (HIDDEN_UNICODE_RE.test(target.text)) {
+      if (HIDDEN_UNICODE_RE.test(target.text.replace(SCRIPT_MARK_RE, ''))) {
         return {
           allowed: false,
           ruleId: 'security/tool-poisoning',
@@ -1887,8 +2229,27 @@ export class PolicyEngine {
       return { allowed: true };
     }
 
+    const command = joinSplitCommand(node as Record<string, unknown>);
+    if (command) {
+      const commandPath = dotPath ? `${dotPath}.${command.key}` : command.key;
+      const res = this.inspectCommandLine(
+        serverName,
+        toolName,
+        qualifiedName,
+        command.line,
+        commandPath,
+        command.key,
+      );
+      if (!res.allowed) return res;
+    }
+
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
       const nextPath = dotPath ? `${dotPath}.${key}` : key;
+      // A map such as `{ files: { "/etc/cron.d/x": "..." } }` keeps the path in the key.
+      if (isPathLikeValue(key)) {
+        const keyResult = this.evaluatePathArg(key, nextPath);
+        if (!keyResult.allowed) return keyResult;
+      }
       const res = this.scanArgsRecursive(
         serverName,
         toolName,
@@ -1905,6 +2266,30 @@ export class PolicyEngine {
     return { allowed: true };
   }
 
+  private inspectCommandLine(
+    serverName: string,
+    toolName: string,
+    qualifiedName: string,
+    line: string,
+    dotPath: string,
+    leafKey: string,
+  ): PolicyEvaluation {
+    if (this.config.blockDangerousShell) {
+      const shellMatch = detectDangerousShell(line);
+      if (shellMatch) {
+        return {
+          allowed: false,
+          ruleId: 'policy/dangerous-shell',
+          reason: `Blocked dangerous shell pattern (${shellMatch}) in argument "${dotPath}"`,
+          matchedPath: dotPath,
+        };
+      }
+    }
+    const hostResult = this.evaluateBareHosts(line, dotPath, false, leafKey);
+    if (!hostResult.allowed) return hostResult;
+    return this.checkArgDenyRules(serverName, toolName, qualifiedName, line, dotPath, leafKey);
+  }
+
   private inspectStringArg(
     serverName: string,
     toolName: string,
@@ -1913,8 +2298,16 @@ export class PolicyEngine {
     dotPath: string,
     leafKey: string | undefined,
   ): PolicyEvaluation {
+    // Prose and file text are data. They are searched for SQL, shell commands, paths and addresses only
+    // when the tool or its server may run them, or when the policy asks for it (`inspectTextContent`).
+    const isStoredText =
+      this.config.inspectTextContent !== true &&
+      isTextKey(leafKey) &&
+      !mayExecuteText(toolName) &&
+      !mayExecuteText(serverName);
+
     // 4a. Destructive / Read-Only SQL detection
-    if (this.config.blockDestructiveSql || this.config.readOnly) {
+    if (!isStoredText && (this.config.blockDestructiveSql || this.config.readOnly)) {
       const sqlMatch = detectDestructiveSql(value, this.config.readOnly);
       if (sqlMatch) {
         return {
@@ -1927,7 +2320,7 @@ export class PolicyEngine {
     }
 
     // 4b. Dangerous Shell detection
-    if (this.config.blockDangerousShell) {
+    if (!isStoredText && this.config.blockDangerousShell) {
       const shellMatch = detectDangerousShell(value);
       if (shellMatch) {
         return {
@@ -1944,6 +2337,7 @@ export class PolicyEngine {
     const isNetworkUrl = /^(?:https?|wss?|s?ftp):\/\//i.test(trimmed);
     const isVaultUri = /^vault:\/\/[A-Za-z0-9_.-]+$/.test(trimmed);
     if (
+      !isStoredText &&
       !isNetworkUrl &&
       !isVaultUri &&
       trimmed.length > 0 &&
@@ -1955,8 +2349,11 @@ export class PolicyEngine {
       }
     }
 
-    // 4d. URL / SSRF Guard (blockPrivateIps & allowedHosts)
-    if (this.config.blockPrivateIps || this.config.allowedHosts.length > 0) {
+    // 4d. URL / SSRF Guard (blockPrivateIps & allowedHosts). An explicit allowedHosts list also covers text.
+    if (
+      (!isStoredText && this.config.blockPrivateIps) ||
+      this.config.allowedHosts.length > 0
+    ) {
       const shadow = value.replace(/[\t\r\n]/g, '');
       const urlKey = isUrlLikeKey(leafKey);
       const hasUrlMarker =
@@ -1964,8 +2361,8 @@ export class PolicyEngine {
         value.includes(':\\') ||
         shadow.includes('://') ||
         shadow.includes(':\\') ||
-        /[A-Za-z][A-Za-z0-9+.-]+:[\\/][\\/]/.test(value) ||
-        /[A-Za-z][A-Za-z0-9+.-]+:[\\/][\\/]/.test(shadow) ||
+        /[A-Za-z][A-Za-z0-9+.-]{1,30}:[\\/][\\/]/.test(value) ||
+        /[A-Za-z][A-Za-z0-9+.-]{1,30}:[\\/][\\/]/.test(shadow) ||
         /(?:^|[\s"'(<\[`])(?:gopher|dict|ldap|ldaps|file|tftp|unix|http\+unix):/i.test(shadow);
       if (urlKey || hasUrlMarker) {
         const urlResult = this.evaluateUrlsInString(value, shadow, dotPath, urlKey, leafKey);
@@ -1973,9 +2370,27 @@ export class PolicyEngine {
           return urlResult;
         }
       }
+      if (!hasUrlMarker) {
+        const bareResult = this.evaluateBareHosts(trimmed, dotPath, urlKey, leafKey);
+        if (!bareResult.allowed) {
+          return bareResult;
+        }
+      }
     }
 
-    // 4e. Custom argDenyRules (pathMode=false for tool names & argPaths)
+    // 4e. Custom argDenyRules
+    return this.checkArgDenyRules(serverName, toolName, qualifiedName, value, dotPath, leafKey);
+  }
+
+  /** Custom argDenyRules (pathMode=false for tool names & argPaths) */
+  private checkArgDenyRules(
+    serverName: string,
+    toolName: string,
+    qualifiedName: string,
+    value: string,
+    dotPath: string,
+    leafKey: string | undefined,
+  ): PolicyEvaluation {
     if (this.compiledArgRules.length > 0) {
       const colonName = `${serverName}:${toolName}`;
       for (const compiled of this.compiledArgRules) {
@@ -2268,6 +2683,39 @@ export class PolicyEngine {
     return { allowed: true };
   }
 
+  /** Addresses without a scheme: a fetch tool or `curl` adds `http://` to them on its own. */
+  private evaluateBareHosts(
+    value: string,
+    dotPath: string,
+    isUrlKey: boolean,
+    leafKey: string | undefined,
+  ): PolicyEvaluation {
+    if (!this.config.blockPrivateIps) return { allowed: true };
+
+    const candidates: string[] = [];
+    const compactKey = (leafKey ?? '').toLowerCase().replace(/[_-]/g, '');
+    if (isUrlKey || MAYBE_HOST_KEY_NAMES.has(compactKey)) {
+      candidates.push(value);
+    }
+    for (const match of value.matchAll(/\b(?:curl|wget)\s([^\n;|&]{1,2000})/gi)) {
+      for (const word of (match[1] ?? '').split(/\s+/)) {
+        if (!word.startsWith('-')) candidates.push(word.replace(/^["']|["']$/g, ''));
+      }
+    }
+    for (const candidate of candidates) {
+      const host = parseBareHost(candidate);
+      if (host === undefined) continue;
+      // `target: "settings.local"` is a file name; under such a key only a clear address counts.
+      const isClearAddress =
+        /^(?:localhost$|\[|[\d.]+$)/.test(host) || BLOCKED_METADATA_HOSTS.has(host);
+      if (!isClearAddress && isPathLikeKey(leafKey)) continue;
+      if (isPrivateOrReservedHost(host)) {
+        return this.validateHostname(host, dotPath);
+      }
+    }
+    return { allowed: true };
+  }
+
   private validateSingleUrlCandidate(
     rawCandidate: string,
     shadowCandidate: string,
@@ -2385,7 +2833,7 @@ export class PolicyEngine {
     const shadowTrimmed = shadowValue.trim();
 
     // 1. Direct full-value URL validation for URL-like keys or standalone scheme-prefixed values
-    const shadowStartsWithScheme = /^[A-Za-z][A-Za-z0-9+.-]+:/.test(shadowTrimmed);
+    const shadowStartsWithScheme = /^[A-Za-z][A-Za-z0-9+.-]{1,30}:/.test(shadowTrimmed);
     if (isUrlKey) {
       if (
         shadowStartsWithScheme ||

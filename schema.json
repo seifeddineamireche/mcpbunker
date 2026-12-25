@@ -103,10 +103,18 @@
             "~/.aws",
             "~/.gnupg",
             "~/.kube",
+            "**/.ssh",
+            "**/.aws",
+            "**/.gnupg",
+            "**/.kube",
             "**/.env",
             "**/.env.*",
             "**/id_rsa",
-            "**/id_ed25519"
+            "**/id_ed25519",
+            "**/id_ecdsa",
+            "**/id_dsa",
+            "/proc/self/environ",
+            "/proc/*/environ"
           ],
           "description": "Sensitive paths and glob patterns always blocked in path-like arguments."
         },
@@ -154,6 +162,11 @@
           "minimum": 1,
           "default": 120,
           "description": "Sliding-window tool call rate limit per minute, enforced per server:tool and with an aggregate global cap."
+        },
+        "inspectTextContent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also search prose and file text (arguments such as content, body or title) for destructive SQL, dangerous shell commands, denied paths and private addresses. Off by default, because such text is stored and not run. The strict preset turns it on."
         },
         "pinToolHashes": {
           "type": "boolean",
@@ -292,6 +305,12 @@
       "minimum": 1000,
       "default": 30000,
       "description": "Upstream JSON-RPC request timeout in milliseconds."
+    },
+    "toolCallTimeoutMs": {
+      "type": "integer",
+      "minimum": 1000,
+      "default": 300000,
+      "description": "Time limit of one tool call in milliseconds. Without it, a requestTimeoutMs that you set applies to tool calls too."
     }
   },
   "$defs": {

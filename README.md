@@ -133,13 +133,17 @@ Disable lazy routing per-invocation with `--no-lazy` or in config via `"lazy": {
 Every `tools/list` response and every `tools/call` invocation passes through the deterministic policy engine (using a polynomial-time `O(n * m)` glob matcher immune to ReDoS):
 - **Destructive SQL protection (`blockDestructiveSql`):** Uses a single-pass SQL lexer and deterministic pattern engine to strip ANSI comments (`--`, `/* ... */`), unwrap MySQL conditional comments (`/*!50000 ... */`), and block `DROP`, `TRUNCATE`, `DELETE FROM`, `ALTER`, `GRANT`/`REVOKE`, `EXEC`/`EXECUTE`, `COPY ... TO/FROM PROGRAM`, `INTO OUTFILE`/`DUMPFILE`, and stacked SQL statements.
 - **Dangerous shell protection (`blockDangerousShell`):** Blocks `rm -rf`, `curl | sh`, `wget | python`, PowerShell `iwr | iex` and `-EncodedCommand`, `mkfs`, `dd if=`, `chmod 777`, fork bombs, `nc -e`, `/dev/tcp`, sensitive command substitutions (`$(...)` / backticks), and raw block device overwrites (`> /dev/sd*`).
-- **Filesystem path jail & sensitive path denylist (`allowedPaths`, `deniedPaths`):** Decodes percent-encoded traversal (`%2e%2e`) and `file://` URIs, enforces `allowedPaths` roots, and blocks `/etc`, `/root`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `**/.env`, `**/.env.*`, `**/id_rsa`, `**/id_ed25519`.
-- **SSRF & private IP blocking (`blockPrivateIps`, `allowedHosts`):** Blocks loopback, RFC1918, link-local, CGNAT/Alibaba IMDS, cloud metadata hostnames (`169.254.169.254`, `metadata.google.internal`, `metadata.azure.internal`), octal/hex/integer IPv4 encodings, and IPv6 local/mapped/NAT64/ULA (`::1`, `::ffff:127.0.0.1`, `fd00:ec2::254`, `fe80::/10`) addresses.
-- **Read-only mode (`--readonly`):** Enforces read-only access using MCP tool annotations (`readOnlyHint`, `destructiveHint`) plus mutating tool-name heuristics.
+- **Filesystem path jail & sensitive path denylist (`allowedPaths`, `deniedPaths`):** Decodes percent-encoded traversal (`%2e%2e`) and `file://` URIs, enforces `allowedPaths` roots, and blocks `/etc`, `/root`, the `.ssh`, `.aws`, `.gnupg` and `.kube` folders of every user (also written as `$HOME/.ssh` or `%USERPROFILE%\.ssh`), `**/.env`, `**/.env.*`, and the private keys `id_rsa`, `id_ed25519`, `id_ecdsa` and `id_dsa`.
+- **Split commands:** A command that comes in pieces, such as `{ "command": "rm", "args": ["-rf", "/"] }`, is put back on one line before it is judged.
+- **Stored text is not a command (`inspectTextContent`):** Arguments that hold prose or file text (`content`, `body`, `title`, `description`, ...) are not searched for SQL, shell commands, paths or addresses, because an ordinary README or source file is full of them. The path of the file, `argDenyRules`, an explicit `allowedHosts` list and the Canary Vault still apply. The text is searched after all when the name of the tool or server says that it may run it (`run_shell`, `execute_sql`, a server named `postgres`), with the `strict` preset, and with `"inspectTextContent": true`.
+- **SSRF & private IP blocking (`blockPrivateIps`, `allowedHosts`):** Blocks loopback, RFC1918, link-local, CGNAT/Alibaba IMDS, cloud metadata hostnames (`169.254.169.254`, `metadata.google.internal`, `metadata.azure.internal`), octal/hex/integer IPv4 encodings, and IPv6 local/mapped/NAT64/ULA (`::1`, `::ffff:127.0.0.1`, `fd00:ec2::254`, `fe80::/10`) addresses, with or without a scheme (`localhost:3000`, `curl 169.254.169.254/...`).
+- **Read-only mode (`--readonly`):** Enforces read-only access using MCP tool annotations (`readOnlyHint`, `destructiveHint`) plus mutating tool-name heuristics (`create_commit` is blocked, `get_commit` is not).
 - **Custom regex rules (`argDenyRules`):** Scope custom regex blocks to any tool glob pattern and optional argument path glob (matched against full dot-path or leaf property name).
 - **Sliding-window rate limiter (`maxCallsPerMinute`):** Prevents runaway agent tool loops with per-`server:tool` and aggregate global caps (default `120` calls/min).
 - **Tool schema SHA-256 pinning (`pinToolHashes`, `--hash-pins`):** Canonicalizes and hashes upstream tool definitions to detect cross-session mutations (via `hashPinFile`) and mid-session mutations (on upstream `tools/list_changed` refreshes), quarantining modified tools.
 - **Tool-description prompt-injection screening (`blockPromptInjectionInDescriptions`):** Detects hidden Unicode/bidi/tag characters (`U+200B`, `U+202A–U+202E`, `U+E0000–U+E007F`) and covert override/exfiltration directives (`<IMPORTANT>`, `ignore previous instructions`, `silently ...`, `do not tell the user`) in upstream tool descriptions.
+
+These rules recognize patterns. They stop known dangerous calls and common ways to disguise them, but they are not a sandbox: give a server only the access that it needs.
 
 ### 3. Canary Secret Vault
 Stop exposing live credentials to prompt-injected agents or unauthorized MCP servers:
@@ -168,7 +172,7 @@ Run `mcpbunker presets` to list all 8 built-in presets:
 | `strict` | Maximum lockdown: read-only mode, destructive SQL/shell/SSRF blocking, 60 calls/min rate limit, tool hash pinning, prompt-injection scanning, and sensitive path denylist. |
 | `readonly` | Enables read-only mode to block mutating/destructive tools and blocks destructive SQL statements. |
 | `postgres` | Blocks destructive SQL DDL/DML, denies write/admin SQL tool names (`*execute*`, `*drop*`, `*migrate*`, `*truncate*`, `*alter*`), and blocks privileged Postgres file/program functions (`COPY ... TO/FROM PROGRAM`, `pg_read_file`, `lo_import`/`lo_export`). |
-| `filesystem` | Denies sensitive system and credential paths (`/etc`, `/root`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.npmrc`, `~/.netrc`, `**/.env*`, `**/id_rsa`, `**/id_ed25519`). |
+| `filesystem` | Denies sensitive system and credential paths (`/etc`, `/root`, `**/.ssh`, `**/.aws`, `**/.gnupg`, `**/.kube`, `~/.npmrc`, `~/.netrc`, `**/.env*`, and the private keys `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`). |
 | `github` | Denies destructive GitHub actions (repo deletion, force push, branch/ref deletion, PR merges, secret/branch-protection tampering, and `.github/workflows/` file edits). |
 | `stripe` | Blocks live money movement and destructive billing actions (`*create_refund*`, `*delete_*`, `*cancel_subscription*`, `*create_payout*`, `*create_transfer*`). |
 | `fetch` | Enforces SSRF protection against private IPs, loopback, cloud metadata endpoints, and blocks non-HTTP(S) schemes (`file://`, `gopher://`, `dict://`, `ftp://`, `ldap://`). |
@@ -231,7 +235,7 @@ mcpbunker --help | -h
 
 ## Configuration Schema
 
-Use `schema.json` in `mcpbunker.config.json` for editor validation and autocompletion:
+Use `schema.json` in `mcpbunker.config.json` for editor validation and autocompletion. MCPBunker checks the file against the same rules when it starts: a misspelled setting or a value of the wrong type stops it with a message that names the place, so a rule is never ignored in silence.
 
 ```json
 {
@@ -275,9 +279,12 @@ Use `schema.json` in `mcpbunker.config.json` for editor validation and autocompl
     "host": "127.0.0.1",
     "port": 4318
   },
-  "hashPinFile": ".mcpbunker/tool-pins.json"
+  "hashPinFile": ".mcpbunker/tool-pins.json",
+  "toolCallTimeoutMs": 300000
 }
 ```
+
+A tool call may take 5 minutes (`toolCallTimeoutMs`); other requests to an upstream server may take 30 seconds (`requestTimeoutMs`). When a call runs out of time, or when the client cancels it, the upstream server is told to stop.
 
 ---
 
