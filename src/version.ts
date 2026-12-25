@@ -7,10 +7,10 @@ function loadPackageVersion(): string {
     const dir = dirname(fileURLToPath(import.meta.url));
     const pkgPath = resolve(dir, '..', 'package.json');
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : '0.1.1';
+    return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : '0.1.2';
   } catch {
     // Expected: fallback if bundled outside standard package layout
-    return '0.1.1';
+    return '0.1.2';
   }
 }
 

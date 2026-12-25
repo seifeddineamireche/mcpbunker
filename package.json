@@ -1,6 +1,6 @@
 {
   "name": "mcpbunker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Zero-dependency local MCP firewall, 80-90% lazy-schema token pruner, canary secret vault, and live trace UI for Claude Code, Cursor, Claude Desktop, and VS Code.",
   "author": "Seif Eddine Amireche (https://github.com/seifeddineamireche)",
   "keywords": [
