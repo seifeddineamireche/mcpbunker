@@ -27,7 +27,9 @@ export type ClientKind =
   | 'cursor-project'
   | 'cursor-user'
   | 'vscode-workspace'
-  | 'vscode-user';
+  | 'vscode-user'
+  | 'gemini-project'
+  | 'gemini-user';
 
 export interface DiscoveredClientConfig {
   client: ClientKind;
@@ -183,6 +185,18 @@ export function discoverClientConfigs(
       label: 'VS Code (user)',
       path: vscodeUser,
       serversKey: 'servers',
+    },
+    {
+      client: 'gemini-project',
+      label: 'Gemini CLI (project)',
+      path: resolve(absCwd, '.gemini', 'settings.json'),
+      serversKey: 'mcpServers',
+    },
+    {
+      client: 'gemini-user',
+      label: 'Gemini CLI (user)',
+      path: join(home, '.gemini', 'settings.json'),
+      serversKey: 'mcpServers',
     },
   ];
 

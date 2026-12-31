@@ -67,6 +67,7 @@ Supported client configuration files:
 | **Claude Desktop** | — | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`<br>Windows `%APPDATA%\Claude\claude_desktop_config.json`<br>Linux `~/.config/Claude/claude_desktop_config.json` | `mcpServers` |
 | **Cursor** | `<cwd>/.cursor/mcp.json` | `~/.cursor/mcp.json` | `mcpServers` |
 | **VS Code** | `<cwd>/.vscode/mcp.json` | macOS `~/Library/Application Support/Code/User/mcp.json`<br>Windows `%APPDATA%\Code\User\mcp.json`<br>Linux `~/.config/Code/User/mcp.json` | `servers` |
+| **Gemini CLI** | `<cwd>/.gemini/settings.json` | `~/.gemini/settings.json` | `mcpServers` |
 
 ### 3. Wrap a single MCP server inline
 

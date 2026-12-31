@@ -1,10 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { unwrapConfigFile, wrapConfigFile } from '../src/commands/wrap.js';
+import { discoverClientConfigs, unwrapConfigFile, wrapConfigFile } from '../src/commands/wrap.js';
 import { CONFIG_KEYS, DEFAULT_POLICY, cloneDefaultConfig, loadBunkerConfig } from '../src/config.js';
 import { McpBunkerProxy } from '../src/mcp/proxy-server.js';
 import { CanaryVault } from '../src/security/canary.js';
@@ -386,5 +386,47 @@ describe('a call that takes too long', () => {
         });
       },
     );
+  });
+});
+
+describe('the settings of Gemini CLI', () => {
+  it('are found in the project and in the home folder', () => {
+    inTempDir((dir) => {
+      const project = join(dir, 'project');
+      const homeDir = join(dir, 'home');
+      mkdirSync(join(homeDir, '.gemini'), { recursive: true });
+      writeFileSync(join(homeDir, '.gemini', 'settings.json'), '{}');
+      const found = discoverClientConfigs(project, { homeDir }).filter((config) => config.client.startsWith('gemini'));
+      assert.deepEqual(
+        found.map(({ path, exists }) => [path, exists]),
+        [
+          [join(project, '.gemini', 'settings.json'), false],
+          [join(homeDir, '.gemini', 'settings.json'), true],
+        ],
+      );
+    });
+  });
+
+  it('keep everything else when their servers are wrapped and unwrapped', () => {
+    inTempDir((dir) => {
+      const path = join(dir, 'settings.json');
+      const settings = {
+        ui: { theme: 'GitHub' },
+        mcpServers: {
+          local: { command: 'node', args: ['server.js'], trust: false, includeTools: ['read'] },
+          sse: { url: 'https://example.com/sse' },
+          http: { httpUrl: 'https://example.com/mcp' },
+        },
+      };
+      writeFileSync(path, JSON.stringify(settings));
+      const result = wrapConfigFile(path);
+      assert.deepEqual([result.wrapped, result.skippedRemote], [['local'], ['sse', 'http']]);
+      const wrapped = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(wrapped.ui, settings.ui);
+      assert.deepEqual(wrapped.mcpServers.local.includeTools, ['read']);
+      assert.deepEqual(wrapped.mcpServers.local.args.slice(-3), ['--', 'node', 'server.js']);
+      unwrapConfigFile(path);
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), settings);
+    });
   });
 });

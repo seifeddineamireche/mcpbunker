@@ -42,6 +42,7 @@ Proxy options:
 
 Wrap options:
   --auto                           Discover and wrap all existing Claude Code, Claude Desktop, Cursor & VS Code configs
+                                   (and those of Gemini CLI)
   --preset <name>                  Bake preset(s) into wrapped proxy args (repeatable or comma-separated)
   --readonly                       Add --readonly to wrapped proxy args
   --no-lazy                        Add --no-lazy to wrapped proxy args
