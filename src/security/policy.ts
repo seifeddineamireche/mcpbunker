@@ -636,7 +636,8 @@ function lexSqlSinglePass(
   };
 }
 
-const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+/** `inShell` takes the place of `pattern` in a shell command, where `; do`, `exec` and `copy` are ordinary words. */
+const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string; inShell?: RegExp }> = [
   {
     pattern:
       /\bDROP\s+(?:(?:GLOBAL|LOCAL|TEMPORARY|TEMP|EXTERNAL)\s+)*(?:TABLE|DATABASE|SCHEMA|VIEW|MATERIALIZED\s+VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE|ROUTINE|AGGREGATE|ROLE|USER|LOGIN|EXTENSION|SEQUENCE|TYPE|POLICY|EVENT|SERVER|OWNED|RULE|DOMAIN|FOREIGN|TABLESPACE|PUBLICATION|SUBSCRIPTION|LANGUAGE|COLLATION|CONVERSION|OPERATOR|CAST|STATISTICS|CONSTRAINT|COLUMN|PARTITION|SYNONYM|PACKAGE|KEYSPACE|COLLECTION|IF\s+EXISTS)\b/i,
@@ -645,6 +646,8 @@ const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   {
     pattern: /(?:^|;)\s*TRUNCATE\b|\bTRUNCATE\s+TABLE\b/i,
     label: 'TRUNCATE statement',
+    // `truncate -s 0 app.log` is a program
+    inShell: /(?:^|;)\s*TRUNCATE\b(?!\s+-)|\bTRUNCATE\s+TABLE\b/i,
   },
   {
     pattern: /\bDELETE\s+(?:LOW_PRIORITY\s+|QUICK\s+|IGNORE\s+)?(?:FROM\s+|[\w.*"`]+\s+FROM\s+)/i,
@@ -678,6 +681,7 @@ const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     pattern:
       /(?:^|;)\s*(?:EXEC|EXECUTE)(?:\s+(?:IMMEDIATE\s+)?[A-Za-z0-9_.\[\]'"`(@]+|\s*\()|\bEXEC(?:UTE)?\s+(?:xp_|sp_|master\.)/i,
     label: 'EXEC/EXECUTE statement',
+    inShell: /\bEXEC(?:UTE)?\s+(?:IMMEDIATE\b|xp_|sp_|master\.|\[?dbo\]?\.)/i,
   },
   {
     pattern: /\bINTO\s+(?:OUTFILE|DUMPFILE)\b/i,
@@ -687,6 +691,8 @@ const DESTRUCTIVE_SQL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     pattern:
       /;\s*(?:DROP|DELETE|UPDATE|INSERT|ALTER|TRUNCATE|GRANT|REVOKE|EXEC|EXECUTE|CREATE|MERGE|REPLACE|ATTACH|PRAGMA|DO|COPY|SHUTDOWN|CALL)\b/i,
     label: 'stacked SQL statement',
+    inShell:
+      /;\s*(?:(?:DROP|DELETE|INSERT|ALTER|GRANT|REVOKE|ATTACH|PRAGMA|SHUTDOWN)\b(?![-.=/])|TRUNCATE\b(?!\s+-)|UPDATE\s[^;]*\sSET\b|CREATE\s+[A-Z]|MERGE\s+INTO\b|REPLACE\s+INTO\b|DO\s*(?:''|LANGUAGE\b)|(?:DO|CALL)\s+[\w.]+\s*\()/i,
   },
 ];
 
@@ -819,11 +825,11 @@ function inspectUpdateStatements(stmt: string, readOnly: boolean): string | unde
   return undefined;
 }
 
-function inspectCleanedSql(cleaned: string, readOnly: boolean): string | undefined {
+function inspectCleanedSql(cleaned: string, readOnly: boolean, inShell: boolean): string | undefined {
   if (cleaned.length < 4) return undefined;
 
   for (const rule of DESTRUCTIVE_SQL_PATTERNS) {
-    if (rule.pattern.test(cleaned)) {
+    if (((inShell && rule.inShell) || rule.pattern).test(cleaned)) {
       return rule.label;
     }
   }
@@ -862,13 +868,13 @@ function inspectCleanedSql(cleaned: string, readOnly: boolean): string | undefin
   return undefined;
 }
 
-function detectDestructiveSql(value: string, readOnly = false): string | undefined {
+function detectDestructiveSql(value: string, readOnly = false, inShell = false): string | undefined {
   const primary = lexSqlSinglePass(value, {
     nestedBlockComments: true,
     backslashEscapes: true,
     hashComments: true,
   });
-  const primaryHit = inspectCleanedSql(primary.cleaned, readOnly);
+  const primaryHit = inspectCleanedSql(primary.cleaned, readOnly, inShell);
   if (primaryHit) return primaryHit;
 
   // Dialect-differential linear passes (only executed when the specific syntax was observed):
@@ -879,7 +885,7 @@ function detectDestructiveSql(value: string, readOnly = false): string | undefin
       backslashEscapes: true,
       hashComments: true,
     });
-    const hit = inspectCleanedSql(nonNested.cleaned, readOnly);
+    const hit = inspectCleanedSql(nonNested.cleaned, readOnly, inShell);
     if (hit) return hit;
   }
 
@@ -890,7 +896,7 @@ function detectDestructiveSql(value: string, readOnly = false): string | undefin
       backslashEscapes: false,
       hashComments: true,
     });
-    const hit = inspectCleanedSql(stdStrings.cleaned, readOnly);
+    const hit = inspectCleanedSql(stdStrings.cleaned, readOnly, inShell);
     if (hit) return hit;
   }
 
@@ -901,14 +907,50 @@ function detectDestructiveSql(value: string, readOnly = false): string | undefin
       backslashEscapes: true,
       hashComments: false,
     });
-    const hit = inspectCleanedSql(noHashComment.cleaned, readOnly);
+    const hit = inspectCleanedSql(noHashComment.cleaned, readOnly, inShell);
     if (hit) return hit;
   }
 
   return undefined;
 }
 
+const DATABASE_CLIENT_RE =
+  /(?:^|[\s/(])(?:psql|pgcli|mysql|mariadb|mycli|sqlite3?|litecli|sqlcmd|sqlplus|duckdb|clickhouse(?:-client|-local)?|cockroach|snowsql|bq|usql|turso|wrangler|trino|cqlsh)(?:\.exe)?(?=\s|$)/i;
+const COMMAND_RUNNER_RE = /(?:^|[\s/(])(?:(?:ba|z|da|k)?sh|ssh|su|docker|podman|kubectl|cmd|powershell|pwsh)(?:\.exe)?(?=\s|$)/i;
+
+/**
+ * Finds SQL that a shell command gives to a database client, where the quotes hide it from the other rules:
+ * `psql -c "DROP TABLE users"`, `echo "DROP TABLE users" | sqlite3 app.db`. The same words in the quotes of another
+ * program, such as `git commit -m "..."` or `grep "..."`, are only text.
+ */
+function detectSqlForDatabaseClient(line: string, readOnly: boolean, depth = 0): string | undefined {
+  const quoted: string[] = [];
+  const outside = line.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"/g, (_, single?: string, double?: string) => {
+    quoted.push(single ?? (double ?? '').replace(/\\([\s\S])/g, '$1'));
+    return ` \0${quoted.length - 1}\0 `;
+  });
+  for (const pipeline of outside.split(/;|&&|\|\||\n/)) {
+    const isClient = DATABASE_CLIENT_RE.test(pipeline);
+    if (!isClient && !COMMAND_RUNNER_RE.test(pipeline)) continue;
+    for (const [, index] of pipeline.matchAll(/\0(\d+)\0/g)) {
+      const text = quoted[Number(index)] ?? '';
+      const hit = isClient
+        ? detectDestructiveSql(text, readOnly)
+        : depth < 3
+          ? detectSqlForDatabaseClient(text, readOnly, depth + 1)
+          : undefined;
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
 const DANGEROUS_SHELL_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  {
+    pattern:
+      /(?:^|[\n;&|(]|\bexec\s[^\n;|&]{1,200}\s)\s*dropdb\s+(?!--help|--version)|\bmysqladmin\s[^\n;|&]{0,200}\bdrop\s|\bredis-cli(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,12}\s+FLUSH(?:ALL|DB)\b|\bmongo(?:sh)?\s[^\n|]{0,400}\.(?:dropDatabase|drop)\s*\(/i,
+    label: 'database deletion (dropdb, mysqladmin drop, FLUSHALL, dropDatabase())',
+  },
   {
     pattern: /\brm\s+-[A-Za-z]*(?:r[A-Za-z]*f|f[A-Za-z]*r)[A-Za-z]*\b/i,
     label: 'recursive force delete (rm -rf)',
@@ -1174,6 +1216,30 @@ function mayExecuteText(name: string): boolean {
   return (
     EXECUTING_NAME_RE.test(name) ||
     tokenizeIdentifier(name).some((token) => EXECUTING_NAME_TOKENS.has(token))
+  );
+}
+
+const DATABASE_NAME_RE = /sql|query|database|postgres|mongo|redis|duckdb|snowflake|supabase|clickhouse|oracle/i;
+const DATABASE_NAME_TOKENS = new Set(['db', 'dbs', 'statement', 'statements']);
+
+function namesDatabase(name: string): boolean {
+  return DATABASE_NAME_RE.test(name) || tokenizeIdentifier(name).some((token) => DATABASE_NAME_TOKENS.has(token));
+}
+
+const SHELL_NAME_RE = /shell|bash|terminal|command|console/i;
+const SHELL_NAME_TOKENS = new Set(['sh', 'zsh', 'cmd', 'ssh', 'process', 'script']);
+
+/** Tells whether an argument is a command line for a shell. What a database tool gets is SQL, whatever it is called. */
+function isShellCommand(serverName: string, toolName: string, leafKey: string | undefined): boolean {
+  if (namesDatabase(serverName) || namesDatabase(toolName) || (leafKey !== undefined && namesDatabase(leafKey))) {
+    return false;
+  }
+  const key = leafKey?.toLowerCase().replace(/[_-]/g, '') ?? '';
+  return (
+    COMMAND_KEY_NAMES.has(key) ||
+    COMMAND_ARGS_KEY_NAMES.has(key) ||
+    SHELL_NAME_RE.test(toolName) ||
+    tokenizeIdentifier(toolName).some((token) => SHELL_NAME_TOKENS.has(token))
   );
 }
 
@@ -2308,7 +2374,10 @@ export class PolicyEngine {
 
     // 4a. Destructive / Read-Only SQL detection
     if (!isStoredText && (this.config.blockDestructiveSql || this.config.readOnly)) {
-      const sqlMatch = detectDestructiveSql(value, this.config.readOnly);
+      const inShell = isShellCommand(serverName, toolName, leafKey);
+      const sqlMatch =
+        detectDestructiveSql(value, this.config.readOnly, inShell) ??
+        (inShell ? detectSqlForDatabaseClient(value, this.config.readOnly) : undefined);
       if (sqlMatch) {
         return {
           allowed: false,

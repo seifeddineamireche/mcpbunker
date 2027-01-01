@@ -5,6 +5,16 @@
 - `mcpbunker wrap --auto` and `mcpbunker unwrap --auto` also find the servers of Gemini CLI, in `.gemini/settings.json` of the
   project and of the home folder.
 
+No longer blocked:
+
+- Shell loops such as `for f in *.ts; do echo $f; done`, and commands such as `exec node server.js` and `truncate -s 0 app.log`.
+  They were taken for SQL. The tools of a database keep every rule.
+
+Now blocked:
+
+- SQL that a shell command gives to a database client in quotes, such as `psql -c "DROP TABLE users"`.
+- `dropdb`, `mysqladmin drop`, `FLUSHALL` through `redis-cli`, and `dropDatabase()` through `mongosh`.
+
 ## 0.1.2 - 2026-12-25
 
 A wrong or misspelled setting in the config now stops MCPBunker with a clear message. Before, it was ignored in silence, which

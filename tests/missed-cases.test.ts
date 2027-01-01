@@ -45,6 +45,91 @@ function inTempDir(run: (dir: string) => void): void {
   }
 }
 
+describe('SQL in shell commands', () => {
+  const shell = [
+    'for f in *.ts; do echo $f; done',
+    'while read -r line; do echo "$line"; done < a.txt',
+    'cd app; exec node server.js',
+    'exec "$@"',
+    'cd app; copy a.txt b.txt',
+    'cd app; call build.bat',
+    'cd app; create-react-app shop; update-browserslist-db',
+    'truncate -s 0 app.log',
+  ];
+
+  it('is not seen in loops and other ordinary commands', () => {
+    assertAllowed(engine(), shell.map(command));
+    assertAllowed(engine(), [
+      ['bash', { script: shell[0]! }],
+      ['run', { command: ['bash', '-c', shell[0]!] }],
+      ['run', { command: 'bash', args: ['-c', shell[2]!] }],
+    ]);
+  });
+
+  it('is not seen in text that only speaks about it', () => {
+    assertAllowed(
+      engine(),
+      [
+        'git commit -m "Execute the plan; do not drop table users"',
+        'grep -rn "DROP TABLE" migrations',
+        "npm i mysql && git commit -m 'Say when to DROP TABLE users'",
+        'psql -c "SELECT * FROM users WHERE id = 1"',
+        'sqlite3 app.db ".tables"',
+        'grep dropdb README.md',
+        'redis-cli get flushall',
+      ].map(command),
+    );
+  });
+
+  it('is found where a database client gets it', () => {
+    assertBlocked(
+      engine(),
+      'policy/destructive-sql',
+      [
+        'psql -c "DROP TABLE users"',
+        "psql $DATABASE_URL -c 'truncate users'",
+        'psql -c "DROP TABLE \\"users\\""',
+        'echo "DELETE FROM users;" | sqlite3 app.db',
+        'docker exec -it db psql -U me -c "DROP TABLE users"',
+        `ssh host 'psql -c "DROP TABLE users"'`,
+        `bash -c "mysql -e 'DROP DATABASE prod'"`,
+        'npx wrangler d1 execute DB --command "DROP TABLE users"',
+        'psql <<SQL\nDROP TABLE users;\nSQL',
+        'cd app; DROP TABLE users',
+        'TRUNCATE users',
+      ].map(command),
+    );
+    assertBlocked(engine({ readOnly: true }), 'policy/destructive-sql', [
+      ['terminal', { command: 'psql -c "INSERT INTO users VALUES (1)"' }],
+    ]);
+  });
+
+  it('keeps every rule for the tools of a database', () => {
+    const statements = ['SELECT 1; do $$ begin end $$', 'EXEC drop_all', 'SELECT 1; CALL drop_all', 'truncate users'];
+    assertBlocked(engine(), 'policy/destructive-sql', statements.map(sql));
+    assertBlocked(
+      engine(),
+      'policy/destructive-sql',
+      statements.map((statement): Call => ['execute', { command: statement }, 'postgres']),
+    );
+  });
+
+  it('finds commands that delete a database without SQL', () => {
+    assertBlocked(
+      engine(),
+      'policy/dangerous-shell',
+      [
+        'dropdb prod',
+        'docker exec db dropdb prod',
+        'mysqladmin -u root drop prod',
+        'redis-cli -h cache FLUSHALL',
+        'mongosh shop --eval "db.dropDatabase()"',
+        'mongosh shop --eval "db.users.drop()"',
+      ].map(command),
+    );
+  });
+});
+
 describe('text that is stored, not run', () => {
   const ordinary: Call[] = [
     ['write_file', { path: 'a.js', content: 'const a = {};\ndelete a.b;\n' }],
