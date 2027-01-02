@@ -4,6 +4,7 @@
 
 - `mcpbunker wrap --auto` and `mcpbunker unwrap --auto` also find the servers of Gemini CLI, in `.gemini/settings.json` of the
   project and of the home folder.
+- An entry of `argDenyRules` can set `"caseSensitive": true`, to tell `git branch -D` from `git branch -d`.
 
 No longer blocked:
 

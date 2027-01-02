@@ -239,7 +239,7 @@ function mergeUniqueArgRules(base: ArgRegexRule[], additions?: ArgRegexRule[]): 
     return base.map((r) => ({ ...r }));
   }
   const keyOf = (r: ArgRegexRule): string =>
-    `${r.toolPattern}\0${r.argPath ?? ''}\0${r.denyPattern}\0${r.storedText !== false}`;
+    `${r.toolPattern}\0${r.argPath ?? ''}\0${r.denyPattern}\0${r.storedText !== false}\0${r.caseSensitive === true}`;
   const seen = new Set(base.map(keyOf));
   const out = base.map((r) => ({ ...r }));
   for (const rule of additions) {
