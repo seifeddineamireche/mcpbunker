@@ -4,6 +4,8 @@
 
 - `mcpbunker wrap --auto` and `mcpbunker unwrap --auto` also find the servers of Gemini CLI, in `.gemini/settings.json` of the
   project and of the home folder.
+- The preset `git` blocks git commands that lose work or rewrite history, such as `git push --force`, `git reset --hard` and
+  `git clean -f`.
 - An entry of `argDenyRules` can set `"caseSensitive": true`, to tell `git branch -D` from `git branch -d`.
 
 No longer blocked:

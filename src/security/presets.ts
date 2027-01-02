@@ -6,6 +6,27 @@ export interface PolicyPreset {
   policy: Partial<PolicyConfig>;
 }
 
+// Where a shell looks for the name of a program: at the start, after `;`, `&&` or `|`, and in `sh -c '...'` or
+// `ssh host '...'`. `git commit -m "no git push --force"` only speaks about the command.
+const COMMAND_START =
+  '(?:^|[;&|\\n(`]|\\b(?:ba|z|da)?sh\\s+-[a-z]*c\\s+["\']|\\bssh\\s[^\\n;&|"\']{0,200}["\'])\\s*' +
+  '(?:(?:sudo|env|time|nohup|command|exec|xargs|npx)\\s+(?:-\\S+\\s+(?:[^\\s-]\\S*\\s+)?){0,4}|\\w+=\\S*\\s+){0,5}(?:[\\w.~$/\\\\:-]{0,200}[\\\\/])?';
+// The rest of the same command
+const SAME_COMMAND = '[^\\n;&|]{0,500}';
+const GIT =
+  COMMAND_START +
+  'git(?:\\.exe)?\\s+(?:-[Cc]\\s+(?:"[^"]*"|\'[^\']*\'|[^\\s"\'])+\\s+|--(?:git-dir|work-tree)(?:=|\\s+)\\S+\\s+|--?(?:no-pager|paginate|bare|literal-pathspecs|p|P)\\s+){0,8}';
+
+function gitRule(command: string, reason: string, caseSensitive = false): ArgRegexRule {
+  return {
+    toolPattern: '*',
+    denyPattern: GIT + command,
+    reason: `Git preset blocked ${reason}`,
+    storedText: false,
+    ...(caseSensitive ? { caseSensitive } : {}),
+  };
+}
+
 export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
   strict: {
     name: 'strict',
@@ -123,6 +144,58 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
           denyPattern: '(?:^|/)\\.github/workflows/',
           reason: 'GitHub preset blocked tampering with .github/workflows CI files',
         },
+      ],
+    },
+  },
+  git: {
+    name: 'git',
+    description:
+      'Blocks git commands and tools that lose work or rewrite history (push --force, reset --hard, clean -f, branch -D, stash drop).',
+    policy: {
+      argDenyRules: [
+        // `--force-with-lease` stops when somebody else pushed, so it stays allowed
+        gitRule(
+          `push\\b${SAME_COMMAND}\\s(?:--force(?![\\w-])|-[a-z]*f[a-z]*(?![\\w-])|--mirror\\b|["']?\\+[\\w./-]+)`,
+          'a forced push, which can remove the commits of others',
+        ),
+        gitRule(`push\\b${SAME_COMMAND}\\s(?:--delete\\b|-d\\b|["']?:[\\w./-]+)`, 'the deletion of a remote branch or tag'),
+        gitRule(`reset\\b${SAME_COMMAND}\\s--hard\\b`, 'git reset --hard, which drops changes that are not committed'),
+        gitRule(
+          `clean\\b(?!${SAME_COMMAND}\\s(?:-[a-z]*n[a-z]*(?![\\w-])|--dry-run\\b))${SAME_COMMAND}\\s(?:-[a-z]*f|--force\\b)`,
+          'git clean, which deletes files that git does not know',
+        ),
+        gitRule(
+          `(?:checkout|switch)\\b${SAME_COMMAND}\\s(?:-f(?![\\w-])|--force\\b|--discard-changes\\b)`,
+          'a forced checkout, which drops changes that are not committed',
+        ),
+        gitRule(
+          `(?:checkout|restore)\\b(?!${SAME_COMMAND}\\s(?:--staged|-S)\\b)${SAME_COMMAND}\\s["']?(?:\\.|:/)["']?(?=\\s*(?:$|[\\n;&|)"'\`]))`,
+          'the restore of all files, which drops changes that are not committed',
+          true,
+        ),
+        gitRule(
+          `branch\\b${SAME_COMMAND}\\s-[a-zA-Z]*D`,
+          'the forced deletion of a branch. `git branch -d` deletes it when it is merged',
+          true,
+        ),
+        gitRule(
+          `branch\\b(?=${SAME_COMMAND}\\s(?:--delete\\b|-d\\b))${SAME_COMMAND}\\s(?:--force\\b|-f\\b)`,
+          'the forced deletion of a branch. `git branch -d` deletes it when it is merged',
+        ),
+        gitRule('stash\\s+(?:drop|clear)\\b', 'the deletion of stashed changes'),
+        gitRule(`worktree\\s+remove\\b${SAME_COMMAND}\\s(?:--force\\b|-f)`, 'the forced removal of a worktree'),
+        gitRule(
+          `(?:filter-branch|filter-repo|reflog\\s+(?:expire|delete)|update-ref${SAME_COMMAND}\\s-d|gc\\b${SAME_COMMAND}\\s--prune=(?:now|all))\\b`,
+          'a command that rewrites history or removes the way back',
+        ),
+        // The tools of git servers take the same choices as arguments
+        { toolPattern: '*git*push*', argPath: 'force', denyPattern: '^(?:true|always)$', reason: 'Git preset blocked a forced push' },
+        { toolPattern: '*git*push*', argPath: 'delete', denyPattern: '^true$', reason: 'Git preset blocked the deletion of a remote branch or tag' },
+        { toolPattern: '*git*reset*', argPath: 'mode', denyPattern: '^(?:--)?hard$', reason: 'Git preset blocked git reset --hard' },
+        { toolPattern: '*git*clean*', argPath: 'force', denyPattern: '^true$', reason: 'Git preset blocked git clean' },
+        { toolPattern: '*git*clean*', argPath: 'preview', denyPattern: '^false$', reason: 'Git preset blocked git clean' },
+        { toolPattern: '*git*branch*', argPath: 'force', denyPattern: '^true$', reason: 'Git preset blocked a forced change of a branch' },
+        { toolPattern: '*git*stash*', argPath: 'mode', denyPattern: '^(?:drop|clear)$', reason: 'Git preset blocked the deletion of stashed changes' },
       ],
     },
   },
