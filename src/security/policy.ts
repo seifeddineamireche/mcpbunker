@@ -2269,7 +2269,10 @@ export class PolicyEngine {
     }
 
     if (typeof node !== 'object') {
-      return { allowed: true };
+      // A rule that names an argument also looks at `force: true` and `limit: 0`. The others are about text.
+      return leafKey !== undefined
+        ? this.checkArgDenyRules(serverName, toolName, qualifiedName, String(node), dotPath, leafKey, true)
+        : { allowed: true };
     }
 
     if (visited.has(node)) {
@@ -2459,11 +2462,13 @@ export class PolicyEngine {
     value: string,
     dotPath: string,
     leafKey: string | undefined,
+    onlyNamed = false,
   ): PolicyEvaluation {
     if (this.compiledArgRules.length > 0) {
       const colonName = `${serverName}:${toolName}`;
       for (const compiled of this.compiledArgRules) {
         const { rule } = compiled;
+        if (onlyNamed && !rule.argPath) continue;
         const toolMatches =
           matchesPattern(toolName, rule.toolPattern, false, false) ||
           matchesPattern(qualifiedName, rule.toolPattern, false, false) ||
