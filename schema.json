@@ -148,7 +148,7 @@
               },
               "denyPattern": {
                 "type": "string",
-                "description": "Regular expression pattern (case-insensitive) that triggers a block when matched."
+                "description": "Regular expression pattern that triggers a block when matched. Case-insensitive, unless caseSensitive is true."
               },
               "reason": {
                 "type": "string",
@@ -158,6 +158,11 @@
                 "type": "boolean",
                 "default": true,
                 "description": "false leaves out prose and file text (content, body, title, ...) that the tool only stores, unless inspectTextContent is true."
+              },
+              "caseSensitive": {
+                "type": "boolean",
+                "default": false,
+                "description": "true tells capital letters apart, for options such as 'git branch -D' and '-d'."
               }
             }
           }

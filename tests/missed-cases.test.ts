@@ -157,6 +157,28 @@ describe('custom rules for arguments', () => {
   });
 });
 
+describe('custom rules with caseSensitive', () => {
+  const rule = { toolPattern: '*', denyPattern: '\\bgit branch -D\\b', reason: 'no forced deletion' };
+
+  it('tell capital letters apart', () => {
+    assertBlocked(engine({ argDenyRules: [rule] }), 'policy/custom-arg-rule', [command('git branch -D a'), command('git branch -d a')]);
+    const strict = engine({ argDenyRules: [{ ...rule, caseSensitive: true }] });
+    assertBlocked(strict, 'policy/custom-arg-rule', [command('git branch -D a')]);
+    assertAllowed(strict, [command('git branch -d a')]);
+  });
+
+  it('are read from a config file', () => {
+    inTempDir((dir) => {
+      const file = join(dir, 'mcpbunker.config.json');
+      const argDenyRules = [{ ...rule, caseSensitive: true, storedText: false }];
+      writeFileSync(file, JSON.stringify({ policy: { argDenyRules } }));
+      assert.deepEqual(loadBunkerConfig(dir, 'mcpbunker.config.json').policy.argDenyRules, argDenyRules);
+      writeFileSync(file, JSON.stringify({ policy: { argDenyRules: [{ ...rule, caseSensitive: 'yes' }] } }));
+      assert.throws(() => loadBunkerConfig(dir, 'mcpbunker.config.json'), /caseSensitive/);
+    });
+  });
+});
+
 describe('the rules of presets', () => {
   const texts: [preset: string, text: string][] = [
     ['fetch', 'const socket = new WebSocket("wss://live.example.com");'],

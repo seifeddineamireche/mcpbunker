@@ -1947,7 +1947,7 @@ export class PolicyEngine {
     this.cwd = path.resolve(cwd ?? process.cwd());
     this.compiledArgRules = config.argDenyRules.map((rule, index) => {
       try {
-        return { rule, regex: new RegExp(rule.denyPattern, 'i') };
+        return { rule, regex: new RegExp(rule.denyPattern, rule.caseSensitive ? '' : 'i') };
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         throw new Error(

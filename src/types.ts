@@ -78,6 +78,8 @@ export interface ArgRegexRule {
    * built-in checks do. Without it, the rule searches every argument.
    */
   storedText?: boolean;
+  /** `true` tells capital letters apart, for options such as `git branch -D` and `-d`. */
+  caseSensitive?: boolean;
 }
 
 export interface PolicyConfig {
