@@ -166,7 +166,7 @@ Pass `--ui` (or set `"dashboard": { "enabled": true }`) to start a zero-CDN, dar
 
 ## Built-in Security Presets
 
-Run `mcpbunker presets` to list all 9 built-in presets:
+Run `mcpbunker presets` to list all 10 built-in presets:
 
 | Preset | Purpose |
 | :--- | :--- |
@@ -176,6 +176,7 @@ Run `mcpbunker presets` to list all 9 built-in presets:
 | `filesystem` | Denies sensitive system and credential paths (`/etc`, `/root`, `**/.ssh`, `**/.aws`, `**/.gnupg`, `**/.kube`, `~/.npmrc`, `~/.netrc`, `**/.env*`, and the private keys `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`). |
 | `github` | Denies destructive GitHub actions (repo deletion, force push, branch/ref deletion, PR merges, secret/branch-protection tampering, and `.github/workflows/` file edits). |
 | `git` | Blocks git commands, in any shell tool, that lose work or rewrite history: `push --force`, `push --delete`, `reset --hard`, `clean -f`, `checkout .`, `branch -D`, `stash drop`, `filter-branch` and the like. `push --force-with-lease`, `branch -d` and `clean -n` stay allowed. Also reads the arguments of git servers, such as `force: true` and `mode: "hard"`. |
+| `infra` | Blocks commands, in any shell tool, that delete servers, clusters, volumes and cloud resources: `kubectl delete`, `helm uninstall`, `terraform destroy`, `pulumi destroy`, `docker volume rm`, `docker compose down -v`, `aws ... delete-*` / `terminate-*`, `gcloud ... delete`, `az ... delete` and the like. Dry runs and `plan -destroy` stay allowed. Also denies the tools of servers that do the same (`*kubectl_delete*`, `*uninstall_helm*`, `*delete_cluster*`). |
 | `stripe` | Blocks live money movement and destructive billing actions (`*create_refund*`, `*delete_*`, `*cancel_subscription*`, `*create_payout*`, `*create_transfer*`). |
 | `fetch` | Enforces SSRF protection against private IPs, loopback, cloud metadata endpoints, and blocks non-HTTP(S) schemes (`file://`, `gopher://`, `dict://`, `ftp://`, `ldap://`). |
 | `shell` | Blocks dangerous shell commands, raw `bash`/`sh`/`eval` invocations, credential file reads (`cat ~/.ssh`, `/etc/shadow`, `.env`), and environment dumps (`env`/`printenv`). |

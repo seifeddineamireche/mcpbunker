@@ -114,11 +114,11 @@ describe('PolicyEngine & Presets', () => {
     }
   });
 
-  it('exposes all 9 built-in presets and applies them cleanly', () => {
+  it('exposes all 10 built-in presets and applies them cleanly', () => {
     const presets = listPresets();
-    assert.equal(presets.length, 9);
+    assert.equal(presets.length, 10);
     const names = new Set(presets.map((p) => p.name));
-    for (const required of ['strict', 'readonly', 'postgres', 'filesystem', 'github', 'git', 'stripe', 'fetch', 'shell']) {
+    for (const required of ['strict', 'readonly', 'postgres', 'filesystem', 'github', 'git', 'infra', 'stripe', 'fetch', 'shell']) {
       assert.ok(names.has(required), `missing core preset ${required}`);
     }
 

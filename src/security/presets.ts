@@ -27,6 +27,19 @@ function gitRule(command: string, reason: string, caseSensitive = false): ArgReg
   };
 }
 
+// Options before the verb, with or without a value: `kubectl -n shop --context=prod delete pod a`
+const OPTIONS = '(?:-\\S+\\s+(?:[^\\s-]\\S*\\s+)?){0,8}';
+const NO_DRY_RUN = `(?!${SAME_COMMAND}\\s--dry-?run(?!=(?:none|false)\\b))`;
+
+function infraRule(command: string, reason: string): ArgRegexRule {
+  return {
+    toolPattern: '*',
+    denyPattern: `${COMMAND_START}(?:${command})`,
+    reason: `Infra preset blocked ${reason}`,
+    storedText: false,
+  };
+}
+
 export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
   strict: {
     name: 'strict',
@@ -196,6 +209,74 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
         { toolPattern: '*git*clean*', argPath: 'preview', denyPattern: '^false$', reason: 'Git preset blocked git clean' },
         { toolPattern: '*git*branch*', argPath: 'force', denyPattern: '^true$', reason: 'Git preset blocked a forced change of a branch' },
         { toolPattern: '*git*stash*', argPath: 'mode', denyPattern: '^(?:drop|clear)$', reason: 'Git preset blocked the deletion of stashed changes' },
+      ],
+    },
+  },
+  infra: {
+    name: 'infra',
+    description:
+      'Blocks commands and tools that delete servers, clusters, volumes and cloud resources (kubectl, helm, terraform, docker, aws, gcloud, az).',
+    policy: {
+      denyTools: [
+        '*kubectl_delete*',
+        '*uninstall_helm*',
+        '*helm*uninstall*',
+        '*delete_namespace*',
+        '*delete_cluster*',
+        '*delete_stack*',
+        '*delete_workspace*',
+        '*delete_volume*',
+        '*remove_volume*',
+        '*terminate_instance*',
+      ],
+      argDenyRules: [
+        infraRule(
+          `(?:kubectl|oc)(?:\\.exe)?\\s+${NO_DRY_RUN}${OPTIONS}delete(?![\\w-])`,
+          'the deletion of Kubernetes resources. `--dry-run=server` shows what would go',
+        ),
+        infraRule(
+          `helm(?:\\.exe)?\\s+${NO_DRY_RUN}${OPTIONS}(?:uninstall|un|delete|del)(?![\\w-])`,
+          'the removal of a Helm release',
+        ),
+        infraRule(
+          `(?:terraform|tofu|terragrunt)(?:\\.exe)?\\s+${OPTIONS}(?:run-all\\s+)?(?:destroy(?![\\w-])|apply\\b${SAME_COMMAND}\\s--?destroy\\b|state\\s+rm\\b|workspace\\s+delete\\b)`,
+          'the destruction of Terraform resources. `plan -destroy` shows what would go',
+        ),
+        infraRule(
+          `(?:pulumi\\s+${OPTIONS}(?:destroy|stack\\s+rm)|(?:aws-)?cdk\\s+${OPTIONS}destroy|(?:serverless|sls|sst)\\s+remove|sam\\s+delete)(?![\\w-])`,
+          'the destruction of a stack',
+        ),
+        infraRule(
+          `(?:docker|podman)(?:\\.exe)?\\s+${OPTIONS}(?:system\\s+prune|volume\\s+(?:rm|remove|prune))(?![\\w-])`,
+          'the deletion of container data',
+        ),
+        infraRule(
+          `(?:docker|podman)(?:\\s+|-)compose(?:\\.exe)?\\s+${NO_DRY_RUN}${OPTIONS}down\\b${SAME_COMMAND}\\s(?:-[a-z]*v[a-z]*(?![\\w-])|--volumes\\b)`,
+          'the deletion of the volumes of a Compose project',
+        ),
+        infraRule(
+          `aws(?:\\.exe)?\\s+${NO_DRY_RUN}${OPTIONS}(?:s3\\s+(?:rb\\b|rm\\b${SAME_COMMAND}\\s--recursive\\b)|(?!s3\\s)[a-z][\\w-]*\\s+(?:delete-(?!messages?\\b|message-batch\\b)|terminate-)[\\w-]+)`,
+          'the deletion of AWS resources',
+        ),
+        infraRule(
+          `(?:gcloud|az|doctl)(?:\\.(?:cmd|exe))?\\s+${OPTIONS}(?:[a-z][\\w-]*\\s+){1,5}(?:delete|purge)(?![\\w-])`,
+          'the deletion of cloud resources',
+        ),
+        infraRule(
+          `(?:gsutil\\s+${OPTIONS}(?:rb\\b|rm\\b${SAME_COMMAND}\\s-[a-z]*r)|gcloud\\s+storage\\s+rm\\b${SAME_COMMAND}\\s(?:-r|--recursive)\\b)`,
+          'the deletion of a storage bucket',
+        ),
+        infraRule(
+          `(?:fly|flyctl)\\s+(?:apps?|volumes?|machines?)\\s+(?:destroy|delete)\\b|heroku\\s+(?:apps:destroy|pg:reset|addons:destroy)\\b`,
+          'the deletion of an app or its data',
+        ),
+        // A Kubernetes server that takes the command in parts: `{ command: 'delete', resourceType: 'pod' }`
+        {
+          toolPattern: '*kubectl*',
+          argPath: 'command',
+          denyPattern: '^\\s*delete(?![\\w-])',
+          reason: 'Infra preset blocked the deletion of Kubernetes resources',
+        },
       ],
     },
   },

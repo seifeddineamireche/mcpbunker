@@ -49,6 +49,7 @@
           "filesystem",
           "git",
           "github",
+          "infra",
           "stripe",
           "fetch",
           "shell"
@@ -362,6 +363,7 @@
               "filesystem",
               "git",
               "github",
+              "infra",
               "stripe",
               "fetch",
               "shell"
@@ -407,6 +409,7 @@
               "filesystem",
               "git",
               "github",
+              "infra",
               "stripe",
               "fetch",
               "shell"

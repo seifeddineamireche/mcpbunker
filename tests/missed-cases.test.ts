@@ -331,6 +331,119 @@ describe('the preset git', () => {
   });
 });
 
+describe('the preset infra', () => {
+  const infra = engine({}, ['infra']);
+
+  it('blocks commands that delete what runs in the cloud or in containers', () => {
+    assertBlocked(
+      infra,
+      'policy/custom-arg-rule',
+      [
+        'kubectl delete pod web-1',
+        'kubectl -n shop --context=prod delete deployment web',
+        'kubectl delete -f k8s/ --dry-run=none',
+        'helm uninstall web',
+        'helm -n shop delete web',
+        'terraform destroy -auto-approve',
+        'terraform -chdir=infra apply -destroy',
+        'terraform state rm aws_instance.web',
+        'tofu workspace delete prod',
+        'terragrunt run-all destroy',
+        'pulumi destroy --yes',
+        'pulumi stack rm prod',
+        'npx cdk destroy --all',
+        'npx -y serverless remove --stage prod',
+        'sam delete --stack-name a',
+        'docker system prune -af',
+        'docker volume rm data',
+        'docker --context prod volume prune',
+        'docker compose down -v',
+        'docker compose -f a.yml down --volumes',
+        'docker-compose down -v --remove-orphans',
+        'aws ec2 terminate-instances --instance-ids i-1',
+        'aws --profile prod --region eu-west-1 rds delete-db-instance --db-instance-identifier a',
+        'aws s3 rb s3://a --force',
+        'aws s3 rm s3://a --recursive',
+        'aws s3api delete-bucket --bucket a',
+        'gcloud compute instances delete web --quiet',
+        'gcloud --project shop projects delete shop',
+        'gcloud storage rm -r gs://a',
+        'gsutil -m rm -r gs://a',
+        'az group delete --name shop --yes',
+        'az keyvault purge --name a',
+        'doctl compute droplet delete web',
+        'fly apps destroy web',
+        'flyctl volumes delete vol_1',
+        'heroku pg:reset DATABASE_URL',
+        'cd infra && AWS_PROFILE=prod terraform destroy',
+        "ssh host 'docker volume rm data'",
+      ].map(command),
+    );
+    assertBlocked(infra, 'policy/custom-arg-rule', [
+      ['run', { command: 'kubectl', args: ['delete', 'ns', 'shop'] }],
+      ['call_aws', { cli_command: 'aws ec2 terminate-instances --instance-ids i-1' }],
+      ['kubectl_generic', { command: 'delete', resourceType: 'pod', name: 'web-1' }],
+    ]);
+  });
+
+  it('allows the other commands of the same programs, dry runs, and text about them', () => {
+    assertAllowed(
+      infra,
+      [
+        'kubectl get pods -n shop',
+        'kubectl apply -f k8s/',
+        'kubectl delete pod web-1 --dry-run=server',
+        'kubectl config delete-context old',
+        'kubectl get pods -l app=delete-me',
+        'helm upgrade --install web ./chart',
+        'helm uninstall web --dry-run',
+        'terraform plan -destroy',
+        'terraform apply tf.plan',
+        'terraform state list',
+        'pulumi up --yes',
+        'npx cdk deploy',
+        'docker rm -f test-db',
+        'docker volume ls',
+        'docker run --rm -v a:b image',
+        'docker compose down',
+        'docker compose up -d && tail -v a.log',
+        'docker compose -f dev.yml down --remove-orphans',
+        'aws s3 ls',
+        'aws s3 rm s3://a/b.txt',
+        'aws s3 cp delete-me.txt s3://a',
+        'aws sqs delete-message --queue-url a --receipt-handle b',
+        'aws ec2 terminate-instances --instance-ids i-1 --dry-run',
+        'aws ec2 describe-instances',
+        'gcloud compute instances list',
+        'gcloud builds submit --tag delete',
+        'az group list',
+        'fly deploy',
+        'heroku logs --tail',
+        'git commit -m "Say when to run terraform destroy"',
+        'grep -rn "kubectl delete" docs',
+      ].map(command),
+    );
+    assertAllowed(infra, [['write_file', { path: 'a.md', content: 'To clean up:\n\nterraform destroy\n' }]]);
+  });
+
+  it('denies the tools of servers that do the same', () => {
+    assertBlocked(infra, 'policy/tool-denied', [
+      ['kubectl_delete', { resourceType: 'pod', name: 'web-1' }, 'kubernetes'],
+      ['uninstall_helm_chart', { name: 'web' }],
+      ['helm_template_uninstall', { name: 'web' }],
+      ['remove_volume', { name: 'data' }, 'docker'],
+    ]);
+    assertAllowed(infra, [['kubectl_get', { resourceType: 'pod' }, 'kubernetes'], ['list_volumes', {}, 'docker']]);
+  });
+
+  it('stays fast on long arguments', () => {
+    const words = ['kubectl -n a ', 'aws --a b ', 'az a ', 'gcloud --a b c ', 'docker compose -f a ', 'terraform -a ', ';az a b c d '];
+    const start = performance.now();
+    for (const word of words) infra.evaluateToolCall('srv', 'run_command', { command: word.repeat(8_000) });
+    assert.ok(performance.now() - start < 2_000, `took ${performance.now() - start} ms`);
+  });
+});
+
 describe('text that is stored, not run', () => {
   const ordinary: Call[] = [
     ['write_file', { path: 'a.js', content: 'const a = {};\ndelete a.b;\n' }],
