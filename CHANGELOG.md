@@ -13,6 +13,7 @@ No longer blocked:
 Now blocked:
 
 - SQL that a shell command gives to a database client in quotes, such as `psql -c "DROP TABLE users"`.
+- `true`, `false` and numbers, by an entry of `argDenyRules` with an `argPath`. A rule against `force: true` did nothing before.
 - `dropdb`, `mysqladmin drop`, `FLUSHALL` through `redis-cli`, and `dropDatabase()` through `mongosh`.
 
 ## 0.1.2 - 2026-12-25

@@ -130,6 +130,33 @@ describe('SQL in shell commands', () => {
   });
 });
 
+describe('custom rules for arguments', () => {
+  it('read true, false and numbers when they name the argument', () => {
+    const named = engine({
+      argDenyRules: [
+        { toolPattern: '*push*', argPath: 'force', denyPattern: '^true$', reason: 'no force' },
+        { toolPattern: '*', argPath: 'options.limit', denyPattern: '^0$', reason: 'no limit' },
+      ],
+    });
+    assertBlocked(named, 'policy/custom-arg-rule', [
+      ['git_push', { branch: 'main', force: true }],
+      ['git_push', { force: 'true' }],
+      ['git_push', { refs: [{ name: 'main', force: true }] }],
+      ['list', { options: { limit: 0 } }],
+    ]);
+    assertAllowed(named, [
+      ['git_push', { branch: 'main', force: false }],
+      ['git_push', { tags: true, force: null }],
+      ['git_add', { force: true }],
+      ['list', { options: { limit: 10 }, limit: 0 }],
+    ]);
+    // A rule for every argument is about text, so `1` in it does not block each number
+    assertAllowed(engine({ argDenyRules: [{ toolPattern: '*', denyPattern: '1|true', reason: 'no' }] }), [
+      ['list', { limit: 1, all: true, ids: [1, 11] }],
+    ]);
+  });
+});
+
 describe('text that is stored, not run', () => {
   const ordinary: Call[] = [
     ['write_file', { path: 'a.js', content: 'const a = {};\ndelete a.b;\n' }],

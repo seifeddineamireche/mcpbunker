@@ -144,7 +144,7 @@
               },
               "argPath": {
                 "type": "string",
-                "description": "Optional glob pattern matched against the full dot-separated argument path (e.g. 'options.branch', '*path*') or the leaf property name. Omit to inspect all string arguments."
+                "description": "Optional glob pattern matched against the full dot-separated argument path (e.g. 'options.branch', '*path*') or the leaf property name. A rule with argPath also reads numbers and true/false, so 'force' with '^true$' works. Omit to inspect all string arguments."
               },
               "denyPattern": {
                 "type": "string",
