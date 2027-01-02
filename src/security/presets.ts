@@ -64,6 +64,7 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
           denyPattern:
             '\\b(?:COPY\\b(?:(?!\\bCOPY\\b)[^;])*\\b(?:TO|FROM)\\s+PROGRAM|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export)\\b',
           reason: 'Postgres preset blocked privileged file/program SQL function',
+          storedText: false,
         },
       ],
     },
@@ -150,6 +151,7 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
           toolPattern: '*',
           denyPattern: '(?:(?:file|gopher|dict|ftp|sftp|tftp|ldap|ldaps|ws|wss|unix|http\\+unix)://|\\bunix:/)',
           reason: 'Fetch preset blocked non-HTTP(S) URL scheme',
+          storedText: false,
         },
       ],
     },
@@ -165,18 +167,21 @@ export const BUILTIN_PRESETS: Record<string, PolicyPreset> = {
           toolPattern: '*',
           denyPattern: '\\b(?:ba|z|da|k|c)?sh\\s+-[A-Za-z]*[ci][A-Za-z]*\\b|\\beval\\s+',
           reason: 'Shell preset blocked raw shell sub-invocation or eval execution',
+          storedText: false,
         },
         {
           toolPattern: '*',
           denyPattern:
             '\\b(?:cat|head|tail|less|more|sed|awk|grep|nl|base64|strings|xxd|cp|od|hexdump|tac|rev)\\b[^\\n|&;]{0,200}(?:(?:~|\\$HOME|\\$\\{HOME\\})?[\\\\/]\\.(?:ssh|aws|gnupg|kube)|[\\\\/]etc[\\\\/](?:shadow|passwd)|[\\\\/]proc[\\\\/](?:self|\\d+)[\\\\/]environ|\\.env\\b|id_rsa|id_ed25519)',
           reason: 'Shell preset blocked credential or sensitive system file reading',
+          storedText: false,
         },
         {
           toolPattern: '*',
           denyPattern:
             '(?:^|[;&|\\n]\\s*|\\$\\(\\s*|`)\\s*(?:(?:\\/[\\w/.-]*\\/)?(?:printenv|env)\\b(?:\\s*$|[\\s;|&`)\\n])|(?:export\\s+-p|declare\\s+-[A-Za-z]*[xp]|typeset\\s+-[A-Za-z]*[xp])\\b|set(?:\\s*$|\\s*[;&|)`>\\n]))|[\\\\/]proc[\\\\/](?:self|\\d+)[\\\\/]environ\\b',
           reason: 'Shell preset blocked environment variable dump (env/printenv/set/proc)',
+          storedText: false,
         },
       ],
     },
@@ -234,7 +239,7 @@ function mergeUniqueArgRules(base: ArgRegexRule[], additions?: ArgRegexRule[]): 
     return base.map((r) => ({ ...r }));
   }
   const keyOf = (r: ArgRegexRule): string =>
-    `${r.toolPattern}\0${r.argPath ?? ''}\0${r.denyPattern}`;
+    `${r.toolPattern}\0${r.argPath ?? ''}\0${r.denyPattern}\0${r.storedText !== false}`;
   const seen = new Set(base.map(keyOf));
   const out = base.map((r) => ({ ...r }));
   for (const rule of additions) {

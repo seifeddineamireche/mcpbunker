@@ -153,6 +153,11 @@
               "reason": {
                 "type": "string",
                 "description": "Human-readable explanation returned to the LLM and recorded in the audit log."
+              },
+              "storedText": {
+                "type": "boolean",
+                "default": true,
+                "description": "false leaves out prose and file text (content, body, title, ...) that the tool only stores, unless inspectTextContent is true."
               }
             }
           }

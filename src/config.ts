@@ -131,7 +131,7 @@ export const CONFIG_KEYS: Readonly<Record<string, Shape>> = {
       blockPrivateIps: 'boolean',
       argDenyRules: {
         list: {
-          keys: { toolPattern: 'string', argPath: 'string', denyPattern: 'string', reason: 'string' },
+          keys: { toolPattern: 'string', argPath: 'string', denyPattern: 'string', reason: 'string', storedText: 'boolean' },
           required: ['toolPattern', 'denyPattern', 'reason'],
         },
       },
@@ -410,6 +410,7 @@ export function loadBunkerConfig(cwd: string, explicitPath?: string): BunkerConf
           ...(r.argPath !== undefined ? { argPath: r.argPath } : {}),
           denyPattern: r.denyPattern,
           reason: r.reason,
+          ...(typeof r.storedText === 'boolean' ? { storedText: r.storedText } : {}),
         }));
     }
   }

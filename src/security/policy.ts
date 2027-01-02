@@ -2359,6 +2359,19 @@ export class PolicyEngine {
     return this.checkArgDenyRules(serverName, toolName, qualifiedName, line, dotPath, leafKey);
   }
 
+  /**
+   * Prose and file text are data. They are searched for SQL, shell commands, paths and addresses only
+   * when the tool or its server may run them, or when the policy asks for it (`inspectTextContent`).
+   */
+  private isStoredText(serverName: string, toolName: string, leafKey: string | undefined): boolean {
+    return (
+      this.config.inspectTextContent !== true &&
+      isTextKey(leafKey) &&
+      !mayExecuteText(toolName) &&
+      !mayExecuteText(serverName)
+    );
+  }
+
   private inspectStringArg(
     serverName: string,
     toolName: string,
@@ -2367,13 +2380,7 @@ export class PolicyEngine {
     dotPath: string,
     leafKey: string | undefined,
   ): PolicyEvaluation {
-    // Prose and file text are data. They are searched for SQL, shell commands, paths and addresses only
-    // when the tool or its server may run them, or when the policy asks for it (`inspectTextContent`).
-    const isStoredText =
-      this.config.inspectTextContent !== true &&
-      isTextKey(leafKey) &&
-      !mayExecuteText(toolName) &&
-      !mayExecuteText(serverName);
+    const isStoredText = this.isStoredText(serverName, toolName, leafKey);
 
     // 4a. Destructive / Read-Only SQL detection
     if (!isStoredText && (this.config.blockDestructiveSql || this.config.readOnly)) {
@@ -2465,10 +2472,12 @@ export class PolicyEngine {
     onlyNamed = false,
   ): PolicyEvaluation {
     if (this.compiledArgRules.length > 0) {
+      const isStoredText = this.isStoredText(serverName, toolName, leafKey);
       const colonName = `${serverName}:${toolName}`;
       for (const compiled of this.compiledArgRules) {
         const { rule } = compiled;
         if (onlyNamed && !rule.argPath) continue;
+        if (rule.storedText === false && isStoredText) continue;
         const toolMatches =
           matchesPattern(toolName, rule.toolPattern, false, false) ||
           matchesPattern(qualifiedName, rule.toolPattern, false, false) ||

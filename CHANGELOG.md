@@ -9,6 +9,9 @@ No longer blocked:
 
 - Shell loops such as `for f in *.ts; do echo $f; done`, and commands such as `exec node server.js` and `truncate -s 0 app.log`.
   They were taken for SQL. The tools of a database keep every rule.
+- Files and prose that mention `wss://example.com`, `bash -c` or `pg_read_file`, with the presets `fetch`, `shell` and `postgres`.
+  They follow `inspectTextContent` now, like the other checks. Your own `argDenyRules` can do the same with
+  `"storedText": false`.
 
 Now blocked:
 

@@ -73,6 +73,11 @@ export interface ArgRegexRule {
   argPath?: string;
   denyPattern: string;
   reason: string;
+  /**
+   * `false` leaves out prose and file text (`content`, `body`, `title`, ...) that the tool only stores, like the
+   * built-in checks do. Without it, the rule searches every argument.
+   */
+  storedText?: boolean;
 }
 
 export interface PolicyConfig {
