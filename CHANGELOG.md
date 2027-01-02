@@ -6,6 +6,8 @@
   project and of the home folder.
 - The preset `git` blocks git commands that lose work or rewrite history, such as `git push --force`, `git reset --hard` and
   `git clean -f`.
+- The preset `infra` blocks commands and tools that delete servers, clusters, volumes and cloud resources, such as
+  `kubectl delete`, `terraform destroy` and `aws ec2 terminate-instances`.
 - An entry of `argDenyRules` can set `"caseSensitive": true`, to tell `git branch -D` from `git branch -d`.
 
 No longer blocked:
