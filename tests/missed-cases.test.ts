@@ -157,6 +157,42 @@ describe('custom rules for arguments', () => {
   });
 });
 
+describe('the rules of presets', () => {
+  const texts: [preset: string, text: string][] = [
+    ['fetch', 'const socket = new WebSocket("wss://live.example.com");'],
+    ['shell', '#!/bin/sh\nbash -c "npm test"\n'],
+    ['shell', 'Run `grep KEY .env` first.'],
+    ['postgres', 'The server has no right to call pg_read_file.'],
+  ];
+
+  it('leave out text that is stored, not run', () => {
+    for (const [preset, text] of texts) {
+      assertAllowed(engine({}, [preset]), [
+        ['write_file', { path: 'a.txt', content: text }],
+        ['create_issue', { title: 'A note', body: text }],
+      ]);
+    }
+  });
+
+  it('still search what a tool may run, and everything when the policy says so', () => {
+    for (const [preset, text] of texts) {
+      assertBlocked(engine({}, [preset]), 'policy/custom-arg-rule', [
+        ['open', { address: text }],
+        ['run_shell', { text }],
+        ['apply', { content: text }, 'bash'],
+      ]);
+      assertBlocked(engine({ inspectTextContent: true }, [preset]), 'policy/custom-arg-rule', [['save', { content: text }]]);
+    }
+  });
+
+  it('do not replace a stricter rule of the user', () => {
+    const rule = applyPresets(DEFAULT_POLICY, ['fetch']).argDenyRules[0]!;
+    assertBlocked(engine({ argDenyRules: [{ ...rule, storedText: true }] }, ['fetch']), 'policy/custom-arg-rule', [
+      ['write_file', { path: 'a.txt', content: texts[0]![1] }],
+    ]);
+  });
+});
+
 describe('text that is stored, not run', () => {
   const ordinary: Call[] = [
     ['write_file', { path: 'a.js', content: 'const a = {};\ndelete a.b;\n' }],
