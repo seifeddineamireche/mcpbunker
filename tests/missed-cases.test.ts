@@ -215,6 +215,122 @@ describe('the rules of presets', () => {
   });
 });
 
+describe('the preset git', () => {
+  const git = engine({}, ['git']);
+
+  it('blocks commands that lose work or rewrite history', () => {
+    assertBlocked(
+      git,
+      'policy/custom-arg-rule',
+      [
+        'git push --force',
+        'git push -f origin main',
+        'git push origin main -uf',
+        'git push origin +main',
+        'git push origin "+HEAD:main"',
+        'git push --mirror backup',
+        'git push origin --delete old',
+        'git push origin :old',
+        'cd app && git push --force',
+        'git add -A; git -C ../shop -c user.name="A B" --no-pager push --force',
+        'GIT_SSH_COMMAND=ssh env -u HOME /usr/bin/git push --force',
+        'bash -c "git push --force"',
+        "ssh host 'cd app && git reset --hard origin/main'",
+        'git reset --hard',
+        'git reset HEAD~3 --hard',
+        'git clean -fdx',
+        'git clean --force -d',
+        'git checkout -f main',
+        'git switch --discard-changes main',
+        'git checkout .',
+        'git checkout HEAD -- . && npm test',
+        'git restore .',
+        'git restore -s HEAD~1 .',
+        'git branch -D feature',
+        'git branch --delete --force feature',
+        'git stash drop',
+        'git stash clear',
+        'git worktree remove --force ../a',
+        'git filter-branch --all',
+        'git reflog expire --expire=now --all',
+        'git update-ref -d refs/heads/a',
+        'git gc --prune=now',
+      ].map(command),
+    );
+    assertBlocked(git, 'policy/custom-arg-rule', [
+      ['run', { command: 'git', args: ['push', '--force'] }],
+      ['run', { argv: ['git', 'reset', '--hard'] }],
+    ]);
+  });
+
+  it('allows the careful form of the same commands, and text about them', () => {
+    assertAllowed(
+      git,
+      [
+        'git push',
+        'git push -u origin feature-force',
+        'git push --force-with-lease origin feature',
+        'git push --force-if-includes --force-with-lease',
+        'git push --follow-tags origin HEAD:main',
+        'git push origin main && rm -f a.log',
+        'git reset a.txt',
+        'git reset --soft HEAD~1',
+        'git clean -n',
+        'git clean -fdn',
+        'git clean --dry-run -fd',
+        'git checkout main',
+        'git checkout -b feature',
+        'git checkout -- src/a.ts',
+        'git checkout ./src/a.ts',
+        'git restore --staged .',
+        'git restore -S .',
+        'git restore src/a.ts',
+        'git branch -d feature',
+        'git branch --delete feature',
+        'git stash',
+        'git stash pop',
+        'git worktree remove ../a',
+        'git reflog',
+        'git add .',
+        'git diff .',
+        'git commit -m "Say why git push --force is not allowed"',
+        'git log --grep "reset --hard"',
+        'grep -rn "git push --force" docs',
+        'echo digit push --force',
+      ].map(command),
+    );
+    assertAllowed(git, [['write_file', { path: 'a.md', content: 'Never do this:\n\ngit push --force\n' }]]);
+  });
+
+  it('reads the arguments of git servers', () => {
+    assertBlocked(git, 'policy/custom-arg-rule', [
+      ['git_push', { branch: 'main', force: 'always' }],
+      ['git_push', { branch: 'main', force: true }],
+      ['push', { force: true }, 'git'],
+      ['git_push', { branch: 'old', delete: true }],
+      ['git_reset', { mode: 'hard', target: 'HEAD~1' }],
+      ['git_clean', { preview: false, confirmed: true }],
+      ['git_branch', { mode: 'delete', name: 'a', force: true }],
+      ['git_stash', { mode: 'clear' }],
+    ]);
+    assertAllowed(git, [
+      ['git_push', { branch: 'main', force: 'with-lease', delete: false }],
+      ['git_reset', { mode: 'soft' }],
+      ['git_clean', { preview: true }],
+      ['git_branch', { mode: 'delete', name: 'a' }],
+      ['git_stash', { mode: 'pop' }],
+      ['git_add', { paths: ['dist'], force: true }],
+    ]);
+  });
+
+  it('stays fast on long arguments', () => {
+    const long = ['git push ' + '-- '.repeat(20_000), 'git '.repeat(20_000), ';'.repeat(50_000), 'env -a '.repeat(10_000), 'git -C a '.repeat(10_000)];
+    const start = performance.now();
+    assertAllowed(git, long.map(command));
+    assert.ok(performance.now() - start < 2_000, `took ${performance.now() - start} ms`);
+  });
+});
+
 describe('text that is stored, not run', () => {
   const ordinary: Call[] = [
     ['write_file', { path: 'a.js', content: 'const a = {};\ndelete a.b;\n' }],
